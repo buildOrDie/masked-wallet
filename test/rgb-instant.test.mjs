@@ -276,6 +276,38 @@ test('a launchpad claim minted by this wallet: built, minted and signed here, no
   assert.equal(b.mem[offer.offerId].genesis, undefined, 'its files and contract aren\'t kept twice');
 });
 
+test('a collection whose NFTs carry their picture inside: minted with it by an engine that can; an older one is stopped before signing', async () => {
+  const setupClaim = (engine) => {
+    const chain = fakeChain();
+    const coin = `${T('d')}:1`, claimCoin = `${T('e')}:1`;
+    chain.outs[coin] = { sats: 30000, script: '5120buy', tx: 'dd' };
+    chain.outs[claimCoin] = { sats: 1000, script: '5120' + 'cc'.repeat(32), tx: 'ee' };
+    const b = wallet({ name: 'claimer', lib: fakeLib(), chain, coins: [{ outpoint: coin, txout: { value: 30000 }, is_spent: false }] });
+    Object.assign(b.w.w, { coloredAddress: () => 'tb1pdt26ymk4j6qf0lmhhsvcfru4ma83kefwecqqay3hmzsvuyfc3feq3efjan', adoptUdaGenesis: () => ({}) }, engine);
+    const listing = { mint: {
+      recipe: { ticker: 'WIZ', name: 'SecretWiz #2813', details: 'Hat: Lunar Antennae', precision: 0, preview: true },
+      media: { mime: 'image/png', data: b64(new Uint8Array([137, 80, 78, 71, 9])) }, attachments: [],
+      coin: { outpoint: claimCoin, sats: 1000, script: '5120' + 'cc'.repeat(32) },
+      payout: { script: '5120' + 'aa'.repeat(32), sats: 2000 }, back: { script: '5120' + 'cc'.repeat(32), sats: 1000 }, sealVout: 3, sealSats: 330,
+    } };
+    return { b, chain, listing, offer: { offerId: 'c0123456789ac', amount: '1', priceSats: '2000', state: 'OPEN' } };
+  };
+  // an engine from before 2.32.14: told to update, nothing signed or posted
+  const old = setupClaim({ udaGenesisFor: () => { throw new Error('must not mint'); } });
+  await assert.rejects(old.b.w.instantBuy({ offerId: old.offer.offerId, network: 'Signet', offer: old.offer, listing: old.listing, feeRate: 2 }, old.b.store), /carry their picture inside: update MASKED/);
+  assert.equal(old.chain.posted.length, 0);
+  // an engine that can: asked to put the picture inside
+  const calls = [];
+  const now = setupClaim({ udaPreview: () => undefined, udaGenesisFor: (...a) => { calls.push(a); return { assetId: 'rgb:wiz-2813-aaaaaaaaaaaaaaa', consignment: new Uint8Array([1]) }; } });
+  await now.b.w.instantBuy({ offerId: now.offer.offerId, network: 'Signet', offer: now.offer, listing: now.listing, feeRate: 2 }, now.b.store);
+  assert.equal(calls.length, 1); assert.equal(calls[0].length, 10); assert.equal(calls[0][9], true);
+  // and a plain collection's NFT is minted as before (no tenth argument)
+  const plain = setupClaim({ udaPreview: () => undefined, udaGenesisFor: (...a) => { calls.push(a); return { assetId: 'rgb:wiz-1-aaaaaaaaaaaaaaaaaa', consignment: new Uint8Array([1]) }; } });
+  delete plain.listing.mint.recipe.preview;
+  await plain.b.w.instantBuy({ offerId: plain.offer.offerId, network: 'Signet', offer: plain.offer, listing: plain.listing, feeRate: 2 }, plain.b.store);
+  assert.equal(calls[1].length, 9);
+});
+
 test('a batch mint: several NFTs minted by this wallet in one claim, each on its own output; taken in one by one, going on after a refresh halfway', async () => {
   const chain = fakeChain();
   const coin = `${T('d')}:1`, claimCoin = `${T('e')}:1`;

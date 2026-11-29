@@ -112,6 +112,8 @@
       listInstantMany: (o = {}) => request('rgbInstantListMany', o),
       /** a launchpad claim minted by this wallet takes up to this many NFTs in one transaction (a batch mint, 2.32.2) */
       mintBatchMax: 10,
+      /** a launchpad claim's NFTs can carry their picture inside their contract (RGB21 preview, 2.32.14) */
+      mintEmbed: true,
       /** buyer, several at once: { items: [{ offerId, offer, listing }], network, feeRate? } → { results: [{ offerId, txid } | { offerId, error }] }. One approval, cheapest first; from 2.30 up to 10 in one transaction (they share its txid) */
       buyInstantMany: (o = {}) => request('rgbInstantBuyMany', o),
       /** seller: { offerId, offer, feeRate? } → { stage, txid } (moves the signed output: an on-chain transaction) */

@@ -309,6 +309,12 @@ test('NFTs (RGB21 / UDA): only with an engine that has them; listed with their i
   w.wallet.mediaFile = () => new Uint8Array([9, 9]);
   assert.equal(await w.nftImage(n.media, bad), null);
   delete w.wallet.mediaFile;
+  // 2.32.14: the picture inside the NFT's own contract, no server asked; only when it is the NFT's picture
+  w.wallet.udaPreview = (id) => (id === 'rgb:N1' ? { mime: 'image/png', data: png } : undefined);
+  assert.equal(await w.nftImage(n.media, none, { assetId: 'rgb:N1' }), `data:image/png;base64,${b64}`);
+  w.wallet.udaPreview = () => ({ mime: 'image/png', data: new Uint8Array([9, 9]) });
+  assert.equal(await w.nftImage(n.media, bad, { assetId: 'rgb:N1' }), null);
+  delete w.wallet.udaPreview;
 
   // sending: the token itself, to an invoice for any asset
   await w.onchainSend({ invoice: 'rgb:any', assetId: 'rgb:N1', amount: 1, feeRate: 2, nft: true });

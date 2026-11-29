@@ -442,7 +442,7 @@ export class WalletRgb {
     // on its way): the wallet shows it only if it matches the NFT's fingerprint
     const v = this.nftTrust().get(a.assetId), base = this.profile?.nftMedia;
     const url = v?.n && base ? `${base}/${v.slug}/${v.n}` : '';
-    Promise.resolve(this.service?.nftImage?.(a.media, url ? { url } : undefined)).then((src) => { if (src) { this.imgs.set(d, src); this.redrawSoon(); } else failed(); }, failed);
+    Promise.resolve(this.service?.nftImage?.(a.media, { ...(url ? { url } : {}), ...(a.assetId ? { assetId: a.assetId } : {}) })).then((src) => { if (src) { this.imgs.set(d, src); this.redrawSoon(); } else failed(); }, failed);
     return '';
   }
   /** One redraw for pictures that arrive together, not one per picture. */

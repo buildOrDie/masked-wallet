@@ -415,8 +415,8 @@ export class LiteWallet {
    * An NFT's image: asked from the transfer servers by its digest, and kept only if its SHA-256 is that digest (the
    * contract commits to it, so a server can't swap the picture). A data: URL, or null when no server has it.
    */
-  /** @param {{ digest: string, mime: string }} media @param {typeof fetch} [fetchFn] @param {{ url?: string }} [o] */
-  async nftImage(media, fetchFn = fetch, { url = '' } = {}) {
+  /** @param {{ digest: string, mime: string }} media @param {typeof fetch} [fetchFn] @param {{ url?: string, assetId?: string }} [o] */
+  async nftImage(media, fetchFn = fetch, { url = '', assetId = '' } = {}) {
     if (!media?.digest || !/^[0-9a-f]{64}$/.test(media.digest) || !IMAGE_MIME.test(media.mime)) return null;
     const timed = (ms) => (typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(ms) : undefined);
     // the engine's own copy (2.32+): the picture came with the NFT, encrypted for this wallet, and was checked
@@ -431,6 +431,19 @@ export class LiteWallet {
         if (sum === media.digest) return `data:${media.mime};base64,${base64.encode(bytes)}`;
       }
     } catch { /* the transfer servers, below */ }
+    // the picture inside the NFT's own contract (RGB21 preview, 2.32.14 collections): no server needed. The same
+    // bytes as its picture: kept as the picture once they match its fingerprint
+    try {
+      const p = assetId && !this.engineBusy && typeof this.wallet?.udaPreview === 'function' ? this.wallet.udaPreview(String(assetId)) : null;
+      if (p?.data?.length) {
+        const bytes = p.data instanceof Uint8Array ? p.data : new Uint8Array(p.data);
+        const sum = hex.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+        if (sum === media.digest) {
+          try { if (typeof this.w?.addMediaFile === 'function' && this.w.addMediaFile(bytes) === sum) { await this.media.put(sum, bytes); (this.mediaKept ??= new Set()).add(sum); } } catch { /* shown, not kept */ }
+          return `data:${media.mime};base64,${base64.encode(bytes)}`;
+        }
+      }
+    } catch { /* the servers, below */ }
     // a verified collection's picture from MASKED's server (an NFT still on its way): kept like the NFT's own copy
     // once it matches the fingerprint the NFT carries
     if (url) {
@@ -2674,8 +2687,12 @@ export class LiteWallet {
     const unsigned = this.lib.WasmWallet.newSwapPsbt(inputs, outs);
     const txid = String(this.lib.WasmWallet.psbtTxid(unsigned));
     onStep(nfts.length > 1 ? `Minting your ${nfts.length} NFTs…` : 'Minting your NFT…');
+    // a collection whose NFTs carry their picture inside their contract (RGB21 preview): this engine must put it there
+    // (2.32.14), else the launchpad's check refuses the NFT and nothing is paid; say so before anything is signed
+    if (nfts.some(({ r }) => r.preview === true) && typeof this.wallet.udaPreview !== 'function') throw new Error('This collection\'s NFTs carry their picture inside: update MASKED to the latest version to mint them.');
     const minted = nfts.map(({ r, media, mime, atts }, i) => {
-      const g = this.wallet.udaGenesisFor(String(r.ticker), String(r.name), r.details == null || r.details === '' ? undefined : String(r.details), Number(r.precision) || 0, media, mime, atts, txid, 3 + i);
+      const args = [String(r.ticker), String(r.name), r.details == null || r.details === '' ? undefined : String(r.details), Number(r.precision) || 0, media, mime, atts, txid, 3 + i];
+      const g = r.preview === true ? this.wallet.udaGenesisFor(...args, true) : this.wallet.udaGenesisFor(...args);
       return { assetId: String(g.assetId), genesis: b64(g.consignment), files: [b64(media), ...atts.map((a) => b64(a.bytes))] };
     });
     const partialHex = this.lib.WasmWallet.psbtExtractHexCosigned(this.sign(unsigned));
