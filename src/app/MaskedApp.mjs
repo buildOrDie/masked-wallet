@@ -236,6 +236,8 @@ export class MaskedApp {
     // Android back button: go back to the wallet home, and leave the app from there
     this.market.attach();
     setTimeout(() => { this.update.check().catch(() => {}); }, 8000);
+    // and again when the app comes back to the screen (people leave it open for days): a new version shows on Home
+    if (platform.isApp) document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.update.check().catch(() => {}); });
     if (platform.isApp) window.Capacitor.Plugins?.App?.addListener?.('backButton', () => {
       // an approval from the in-app market: Back is a no, and the market carries on
       if (state.view === 'approve' && this.market.pending.size && state.lockState === 'open') { this.approvals.reject(); return; }

@@ -1,12 +1,13 @@
 // The phone app isn't on Google Play, so nothing tells people a new version is out. The app asks MASKED's site which
-// version is current (android.json, made when the site is built) every few hours, and Home shows a row when a newer
+// version is current (android.json, made when the site is built) when it opens or comes back to the screen, at most
+// every half hour, and Home shows a row when a newer
 // one is out. Tapping it opens the site's install page in the browser, which downloads it and shows what Android will
 // ask. Installing over the old version keeps the wallet. The extension gets its updates from the Chrome Web Store.
 
 /** Where the current version is published. */
 export const UPDATE_INFO = 'https://signet.maskedwallet.com/android.json';
 const KEY = 'masked.app.update';
-const EVERY = 6 * 3600_000;
+const EVERY = 30 * 60_000;
 const LATER = 3 * 86400_000;
 
 /** This build's version (set by the build; empty when unknown, as in tests). */
@@ -28,7 +29,7 @@ export class AppUpdate {
   get on() { return !!this.version && !!this.app.platform.isApp; } // version first: no window in tests
   saved() { return this.app.store.getJson(KEY, {}) || {}; }
 
-  /** Ask the site, at most every few hours (or now, when asked from Settings). */
+  /** Ask the site, at most every half hour (or now, when asked from Settings). */
   async check(force = false) {
     if (!this.on) return null;
     const s = this.saved();

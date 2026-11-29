@@ -24,7 +24,9 @@ test('a newer version on the site shows, with the install page; Later hides it f
   assert.equal(up.apk, 'https://signet.maskedwallet.com/masked-2.29.18.apk'); assert.equal(up.sha256, 'ab'.repeat(32));
   assert.equal(up.inApp, false, 'no updater plugin here: the install page');
   await s.u.check();
-  assert.equal(s.asked(), 1, 'asks the site at most every few hours');
+  assert.equal(s.asked(), 1, 'asks the site at most every half hour');
+  s.tick(31 * 60_000); await s.u.check();
+  assert.equal(s.asked(), 2, 'and again after half an hour (the app opened or back on screen)');
   s.u.later();
   assert.equal(s.u.available(), null);
   assert.ok(s.u.available({ ignoreLater: true }), 'Settings still says so');
