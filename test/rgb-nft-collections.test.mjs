@@ -78,3 +78,23 @@ test('an NFT on its way: its verified collection\'s picture from MASKED\'s serve
   assert.equal(await me.nftImage({ digest, mime: 'image/png' }, other, { url: 'https://x/1' }), null);
   assert.equal(asked, 1);
 });
+
+test('an NFT just minted from a verified collection shows verified within a minute, not after the 10-minute refresh', async () => {
+  const lists = [[{ slug: 'noggles', name: 'Masked Noggles', assetIds: ['rgb:old1'], ns: [1] }], [{ slug: 'noggles', name: 'Masked Noggles', assetIds: ['rgb:old1', 'rgb:new2'], ns: [1, 2] }]];
+  let asked = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json(lists[Math.min(asked++, 1)]);
+  try {
+    const me = Object.assign(Object.create(P), { app: { render() {} }, data: { groups: { uda: [nft('rgb:old1', 'NOG', 'Masked Noggles #1', 1, 1)] } } });
+    Object.defineProperty(me, 'profile', { value: { nftVerified: 'https://scan.example/nft-verified/signet.json' } });
+    me.collections(); await new Promise((r) => setTimeout(r, 10));
+    assert.equal(asked, 1);
+    me.data.groups.uda.push(nft('rgb:new2', 'NOG', 'Masked Noggles #2', 0, 1)); // minted after the list was read
+    assert.equal(me.collections().find((c) => c.key === 'u:NOG')?.list.length, 1, 'unverified with the old copy');
+    assert.equal(asked, 1, 'not again within a minute');
+    me.trust.at -= 61_000;
+    me.collections(); await new Promise((r) => setTimeout(r, 10));
+    assert.equal(asked, 2, 'asked again: an NFT wasn\'t on the list');
+    assert.deepEqual(me.collections().map((c) => [c.key, c.verified, c.list.length]), [['v:noggles', true, 2]]);
+  } finally { globalThis.fetch = realFetch; }
+});

@@ -415,6 +415,8 @@ export class WalletRgb {
       if (!m.has(key)) m.set(key, { key, name: v ? v.name : String(a.ticker || '?'), verified: !!v, list: [] });
       m.get(key).list.push(a);
     }
+    // an NFT not on the list may be one just minted from a verified collection, newer than this copy: ask again soon
+    if ([...m.keys()].some((k) => k.startsWith('u:'))) this.nftTrustRecheck?.();
     return [...m.values()].map((c) => ({ ...c, list: c.list.sort((x, y) => num(x) - num(y) || String(x.name).localeCompare(String(y.name))) }))
       .sort((x, y) => Number(y.verified) - Number(x.verified) || y.list.length - x.list.length || x.key.localeCompare(y.key));
   }
@@ -475,6 +477,13 @@ export class WalletRgb {
       }).catch(() => { t.at = Date.now() - 540_000; /* again in a minute */ }).finally(() => { clearTimeout(timer); t.loading = false; });
     }
     return t.map;
+  }
+  /** The verified list again if this copy is over a minute old (not the usual 10): an NFT here isn't on it yet. */
+  nftTrustRecheck() {
+    const t = this.trust;
+    if (!t || t.loading || !t.at || Date.now() - t.at < 60_000) return;
+    t.at = 0;
+    this.nftTrust();
   }
   /** An NFT's traits once read from its metadata.json (nftTraits), null while loading or without one. */
   nftMeta(a) {
