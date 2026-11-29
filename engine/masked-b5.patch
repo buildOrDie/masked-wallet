@@ -11,7 +11,7 @@ index 884d686..e2896b5 100644
  rgb-strict-encoding = { version = "=1.0.5", default-features = false, features = [
      "bitcoin",
 diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
-index 51b6efd..495e8bd 100644
+index 51b6efd..96a16a9 100644
 --- a/bindings/wasm/src/lib.rs
 +++ b/bindings/wasm/src/lib.rs
 @@ -77,6 +77,27 @@ pub fn init() {
@@ -42,7 +42,7 @@ index 51b6efd..495e8bd 100644
  #[wasm_bindgen(js_name = "generateKeys")]
  pub fn generate_keys(network: &str) -> Result<JsValue, JsValue> {
      let bitcoin_network = network
-@@ -179,6 +200,161 @@ impl WasmWallet {
+@@ -179,6 +200,180 @@ impl WasmWallet {
          to_js(&asset)
      }
  
@@ -61,7 +61,8 @@ index 51b6efd..495e8bd 100644
 +    /// SHA-256 digest; the wallet keeps the bytes and posts them, encrypted, with each transfer.
 +    /// A launchpad NFT minted by its claimer onto output `vout` of its claim transaction `txid`
 +    /// (not broadcast yet): `{ assetId, consignment: Uint8Array }`. Nothing in the wallet changes
-+    /// until `adoptUdaGenesis`.
++    /// until `adoptUdaGenesis`. `embed` (optional): the picture goes inside the contract too, when
++    /// the collection asks for it (32 KB at most).
 +    #[wasm_bindgen(js_name = "udaGenesisFor")]
 +    #[allow(clippy::too_many_arguments)]
 +    pub fn uda_genesis_for(
@@ -75,6 +76,7 @@ index 51b6efd..495e8bd 100644
 +        attachments_js: JsValue,
 +        txid: &str,
 +        vout: u32,
++        embed: Option<bool>,
 +    ) -> Result<JsValue, JsValue> {
 +        let media = match (media, mime) {
 +            (Some(bytes), Some(mime)) => Some((bytes, mime)),
@@ -85,7 +87,7 @@ index 51b6efd..495e8bd 100644
 +        let (asset_id, consignment) = self
 +            .inner
 +            .borrow()
-+            .uda_genesis_for(ticker.to_string(), name.to_string(), details, precision, media, attachments, txid.to_string(), vout)
++            .uda_genesis_for_ext(ticker.to_string(), name.to_string(), details, precision, media, attachments, txid.to_string(), vout, embed.unwrap_or(false))
 +            .map_err(|e| JsValue::from_str(&e.to_string()))?;
 +        let out = js_sys::Object::new();
 +        js_sys::Reflect::set(&out, &"assetId".into(), &JsValue::from_str(&asset_id))?;
@@ -150,6 +152,7 @@ index 51b6efd..495e8bd 100644
 +        media: Option<Vec<u8>>,
 +        mime: Option<String>,
 +        attachments_js: JsValue,
++        embed: Option<bool>,
 +    ) -> Result<JsValue, JsValue> {
 +        let media = match (media, mime) {
 +            (Some(bytes), Some(mime)) => Some((bytes, mime)),
@@ -175,16 +178,32 @@ index 51b6efd..495e8bd 100644
 +        let asset = self
 +            .inner
 +            .borrow_mut()
-+            .issue_asset_uda(
++            .issue_asset_uda_ext(
 +                ticker.to_string(),
 +                name.to_string(),
 +                details,
 +                precision,
 +                media,
 +                attachments,
++                embed.unwrap_or(false),
 +            )
 +            .map_err(|e| JsValue::from_str(&e.to_string()))?;
 +        to_js(&asset)
++    }
++
++    /// The picture an NFT of this wallet carries inside its contract (RGB21 `preview`):
++    /// `{ mime, data: Uint8Array }`, or undefined when it has none.
++    #[wasm_bindgen(js_name = "udaPreview")]
++    pub fn uda_preview(&self, asset_id: &str) -> Result<JsValue, JsValue> {
++        match self.inner.borrow().uda_preview(asset_id).map_err(|e| JsValue::from_str(&e.to_string()))? {
++            None => Ok(JsValue::UNDEFINED),
++            Some((mime, data)) => {
++                let out = js_sys::Object::new();
++                js_sys::Reflect::set(&out, &"mime".into(), &JsValue::from_str(&mime))?;
++                js_sys::Reflect::set(&out, &"data".into(), &js_sys::Uint8Array::from(&data[..]).into())?;
++                Ok(out.into())
++            }
++        }
 +    }
 +
 +    /// The digests (hex) of the media files this wallet holds (NFT pictures and attachments).
@@ -204,7 +223,7 @@ index 51b6efd..495e8bd 100644
      /// Issue a new IFA (Inflatable Fungible Asset).
      ///
      /// `amounts_js` is a JS array of u64 values.
-@@ -467,6 +643,15 @@ impl WasmWallet {
+@@ -467,6 +662,15 @@ impl WasmWallet {
      }
  
      /// Return a new Bitcoin address from the vanilla wallet.
@@ -220,7 +239,7 @@ index 51b6efd..495e8bd 100644
      #[wasm_bindgen(js_name = "getAddress")]
      pub fn get_address(&self) -> Result<String, JsValue> {
          self.inner
-@@ -635,6 +820,422 @@ impl WasmWallet {
+@@ -635,6 +839,422 @@ impl WasmWallet {
          to_js(&result)
      }
  
@@ -643,7 +662,7 @@ index 51b6efd..495e8bd 100644
      /// Send RGB assets (end): broadcast a signed PSBT. Returns an OperationResult JS object.
      #[wasm_bindgen(js_name = "sendEnd")]
      pub async fn send_end(
-@@ -763,6 +1364,56 @@ impl WasmWallet {
+@@ -763,6 +1383,56 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -700,7 +719,7 @@ index 51b6efd..495e8bd 100644
      /// Drain all wallet funds (end): broadcast a signed PSBT. Returns the txid string.
      #[wasm_bindgen(js_name = "drainToEnd")]
      pub async fn drain_to_end(
-@@ -1074,6 +1725,22 @@ impl WasmWallet {
+@@ -1074,6 +1744,22 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -723,7 +742,7 @@ index 51b6efd..495e8bd 100644
      /// Check if the wallet needs a backup. Returns true if modified since last backup.
      #[wasm_bindgen(js_name = "backupInfo")]
      pub fn backup_info(&self) -> Result<bool, JsValue> {
-@@ -1217,7 +1884,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
+@@ -1217,7 +1903,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
  /// Works before the witness transaction is broadcast. Takes the raw consignment
  /// bytes (strict-encoded, not base64), the witness transaction ID, and the Bitcoin network.
  ///
@@ -733,7 +752,7 @@ index 51b6efd..495e8bd 100644
  #[wasm_bindgen(js_name = "validateConsignmentOffchain")]
  pub fn validate_consignment_offchain(
      consignment_bytes: &[u8],
-@@ -1235,3 +1903,52 @@ pub fn validate_consignment_offchain(
+@@ -1235,3 +1922,52 @@ pub fn validate_consignment_offchain(
      .map_err(|e| JsValue::from_str(&e.to_string()))?;
      to_js(&result)
  }
@@ -870,7 +889,7 @@ index 94bd041..cb420e1 100644
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index ae9e92a..86eb22b 100644
+index ae9e92a..7dfca01 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -43,7 +43,7 @@ pub use bdk_wallet::bitcoin;
@@ -896,7 +915,7 @@ index ae9e92a..86eb22b 100644
      rgbcore::commit_verify::Conceal,
      stl::{
 -        AssetSpec, Attachment, BurnReason, ContractTerms, Details, MediaType, Name,
-+        AssetSpec, Attachment, TokenData, BurnReason, ContractTerms, Details, MediaType, Name,
++        AssetSpec, Attachment, TokenData, BurnReason, ContractTerms, Details, EmbeddedMedia, MediaType, Name,
          RejectListLocation, RejectListUrl, RicardianContract, Ticker, UnicodeTicker,
      },
      txout::{BlindSeal, CloseMethod, ExplicitSeal},
@@ -1749,7 +1768,7 @@ index c5c45b2..d793073 100644
  pub(crate) mod offline;
  #[cfg(feature = "esplora")]
 diff --git a/src/wallet/offline.rs b/src/wallet/offline.rs
-index a3a9f46..f50b1ee 100644
+index a3a9f46..5011665 100644
 --- a/src/wallet/offline.rs
 +++ b/src/wallet/offline.rs
 @@ -37,7 +37,13 @@ pub(crate) const CONFIRMATION_MARGIN_SECS: u32 = 86400;
@@ -2067,7 +2086,7 @@ index a3a9f46..f50b1ee 100644
          allocatable.sort_by_key(|t| t.rgb_allocations.len() + t.pending_blinded as usize);
          match allocatable.first() {
              Some(mut selected) => {
-@@ -2597,6 +2820,410 @@ impl Wallet {
+@@ -2597,6 +2820,460 @@ impl Wallet {
          Ok(asset)
      }
  
@@ -2095,6 +2114,15 @@ index a3a9f46..f50b1ee 100644
 +
 +    /// The token data of a UDA asset this wallet knows (its picture and attachments), `None` for
 +    /// another kind of asset.
++    /// MASKED: the picture an NFT carries inside its contract (RGB21 `preview`): its media type and
++    /// bytes, or None (not an NFT of this wallet, or one without an embedded picture).
++    pub fn uda_preview(&self, asset_id: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
++        Ok(self
++            .uda_token_data(asset_id)?
++            .and_then(|t| t.preview)
++            .map(|p| (p.ty.to_string(), p.data.to_vec())))
++    }
++
 +    pub(crate) fn uda_token_data(&self, asset_id: &str) -> Result<Option<TokenData>, Error> {
 +        let Ok(asset) = self.database.check_asset_exists(asset_id.to_string()) else {
 +            return Ok(None);
@@ -2131,10 +2159,28 @@ index a3a9f46..f50b1ee 100644
 +        txid: String,
 +        vout: u32,
 +    ) -> Result<(String, Vec<u8>), Error> {
++        self.uda_genesis_for_ext(ticker, name, details, precision, media, attachments, txid, vout, false)
++    }
++
++    /// MASKED: [`Self::uda_genesis_for`], with the picture embedded in the contract when the
++    /// collection asks for it (`embed_preview`, see [`Self::issue_asset_uda_ext`]).
++    #[allow(clippy::too_many_arguments)]
++    pub fn uda_genesis_for_ext(
++        &self,
++        ticker: String,
++        name: String,
++        details: Option<String>,
++        precision: u8,
++        media: Option<(Vec<u8>, String)>,
++        attachments: Vec<(Vec<u8>, String)>,
++        txid: String,
++        vout: u32,
++        embed_preview: bool,
++    ) -> Result<(String, Vec<u8>), Error> {
 +        self.check_schema_support(&AssetSchema::Uda)?;
 +        let txid = RgbTxid::from_str(&txid).map_err(|_| Error::Internal { details: s!("bad txid") })?;
 +        let seal = BlindSeal::new_random(txid, vout);
-+        let recipe = UdaRecipe { ticker, name, details, precision, media, attachments };
++        let recipe = UdaRecipe { ticker, name, details, precision, media, attachments, preview: embed_preview };
 +        let valid = build_uda_genesis(self.chain_net(), &recipe, seal, now().unix_timestamp())?;
 +        let asset_id = valid.contract_id().to_string();
 +        let mut bytes = vec![];
@@ -2250,6 +2296,23 @@ index a3a9f46..f50b1ee 100644
 +        media: Option<(Vec<u8>, String)>,
 +        attachments: Vec<(Vec<u8>, String)>,
 +    ) -> Result<AssetUDA, Error> {
++        self.issue_asset_uda_ext(ticker, name, details, precision, media, attachments, false)
++    }
++
++    /// MASKED: [`Self::issue_asset_uda`], and with `embed_preview` the picture itself goes inside the
++    /// contract too (RGB21's `preview`, [`MAX_EMBEDDED_PREVIEW`] bytes at most): the NFT then carries
++    /// its art wherever it goes, with no file to fetch. The picture's digest is committed as before.
++    #[allow(clippy::too_many_arguments)]
++    pub fn issue_asset_uda_ext(
++        &mut self,
++        ticker: String,
++        name: String,
++        details: Option<String>,
++        precision: u8,
++        media: Option<(Vec<u8>, String)>,
++        attachments: Vec<(Vec<u8>, String)>,
++        embed_preview: bool,
++    ) -> Result<AssetUDA, Error> {
 +        info!(
 +            self.logger,
 +            "Issuing UDA asset with ticker '{}' name '{}' precision '{}'...", ticker, name, precision,
@@ -2323,6 +2386,11 @@ index a3a9f46..f50b1ee 100644
 +            }
 +            None => None,
 +        };
++        let preview = match (&media, embed_preview) {
++            (_, false) => None,
++            (Some((attachment, _, _, bytes)), true) => Some(embedded_preview(&attachment.ty, bytes)?),
++            (None, true) => return Err(Error::InvalidAttachments { details: s!("an embedded picture needs the NFT's picture") }),
++        };
 +
 +        let db_data = self.database.get_db_data(false)?;
 +
@@ -2364,6 +2432,7 @@ index a3a9f46..f50b1ee 100644
 +        drop(runtime);
 +        let token_data = TokenData {
 +            index,
++            preview,
 +            media: media.as_ref().map(|(a, _, _, _)| a.clone()),
 +            attachments: Confined::try_from(
 +                attachment_files
@@ -2478,7 +2547,7 @@ index a3a9f46..f50b1ee 100644
      /// Finalize a PSBT, optionally providing BDK sign options to tweak the behavior of the
      /// finalizer.
      pub fn finalize_psbt(
-@@ -2618,7 +3245,7 @@ impl Wallet {
+@@ -2618,7 +3295,7 @@ impl Wallet {
          Ok(psbt.to_string())
      }
  
@@ -2487,7 +2556,7 @@ index a3a9f46..f50b1ee 100644
          let sign_options = sign_options.unwrap_or_default();
          let [colored, vanilla] = &self.signers;
          self.bdk_wallet
-@@ -2877,6 +3504,7 @@ impl Wallet {
+@@ -2877,6 +3554,7 @@ impl Wallet {
  
          let assets = self.database.iter_assets()?;
          let mut nia = None;
@@ -2495,7 +2564,7 @@ index a3a9f46..f50b1ee 100644
          let mut ifa = None;
          let mut bfa = None;
          for schema in filter_asset_schemas {
-@@ -2901,6 +3529,26 @@ impl Wallet {
+@@ -2901,6 +3579,26 @@ impl Wallet {
                              .collect::<Result<Vec<AssetNIA>, Error>>()?,
                      );
                  }
@@ -2522,7 +2591,7 @@ index a3a9f46..f50b1ee 100644
                  AssetSchema::Ifa => {
                      ifa = Some(
                          assets
-@@ -2945,7 +3593,7 @@ impl Wallet {
+@@ -2945,7 +3643,7 @@ impl Wallet {
          }
  
          info!(self.logger, "List assets completed");
@@ -2531,7 +2600,7 @@ index a3a9f46..f50b1ee 100644
      }
  
      pub(crate) fn sync_if_requested(
-@@ -3877,6 +4525,17 @@ impl Wallet {
+@@ -3877,6 +4575,17 @@ impl Wallet {
          Ok(address.to_string())
      }
  
@@ -2549,7 +2618,7 @@ index a3a9f46..f50b1ee 100644
      /// Rotate the pinned address for the given keychain.
      ///
      /// Only meaningful when `reuse_addresses` is `true`. Increments the pinned derivation
-@@ -4019,6 +4678,7 @@ impl Wallet {
+@@ -4019,6 +4728,7 @@ impl Wallet {
              bdk_changeset: self.bdk_database.get_data().clone(),
              transfer_artifacts: self.transfer_artifacts.clone(),
              received_consignments: self.received_consignments.clone(),
@@ -2557,7 +2626,7 @@ index a3a9f46..f50b1ee 100644
              received_consignment_meta: self.received_consignment_meta.clone(),
              received_signed_txs: self.received_signed_txs.clone(),
              received_mints: self.received_mints.clone(),
-@@ -4116,6 +4776,7 @@ impl Wallet {
+@@ -4116,6 +4826,7 @@ impl Wallet {
  
          // Restore received consignments
          self.received_consignments = snapshot.received_consignments;
@@ -2565,7 +2634,7 @@ index a3a9f46..f50b1ee 100644
          self.received_consignment_meta = snapshot.received_consignment_meta;
          self.received_signed_txs = snapshot.received_signed_txs;
          self.received_mints = snapshot.received_mints;
-@@ -4125,7 +4786,11 @@ impl Wallet {
+@@ -4125,7 +4836,11 @@ impl Wallet {
  
          *self.rgb_stock.borrow_mut() = Some(stock);
  
@@ -2578,7 +2647,7 @@ index a3a9f46..f50b1ee 100644
      }
  }
  
-@@ -4203,6 +4868,7 @@ pub(crate) mod address_reuse_tests {
+@@ -4203,6 +4918,7 @@ pub(crate) mod address_reuse_tests {
              transfer_artifacts: HashMap::new(),
              #[cfg(feature = "esplora")]
              received_consignments: HashMap::new(),
@@ -2586,7 +2655,7 @@ index a3a9f46..f50b1ee 100644
              #[cfg(feature = "esplora")]
              received_consignment_meta: HashMap::new(),
              #[cfg(feature = "esplora")]
-@@ -4215,6 +4881,19 @@ pub(crate) mod address_reuse_tests {
+@@ -4215,6 +4931,19 @@ pub(crate) mod address_reuse_tests {
              rgb_stock: std::rc::Rc::new(std::cell::RefCell::new(None)),
              vss_client: None,
              last_vss_backup_error: std::cell::RefCell::new(None),
@@ -2606,7 +2675,7 @@ index a3a9f46..f50b1ee 100644
          }
      }
  
-@@ -4271,6 +4950,102 @@ pub(crate) mod address_reuse_tests {
+@@ -4271,6 +5000,125 @@ pub(crate) mod address_reuse_tests {
      }
  }
  
@@ -2619,6 +2688,23 @@ index a3a9f46..f50b1ee 100644
 +    pub(crate) precision: u8,
 +    pub(crate) media: Option<(Vec<u8>, String)>,
 +    pub(crate) attachments: Vec<(Vec<u8>, String)>,
++    /// the picture embedded in the contract too (RGB21 `preview`)
++    pub(crate) preview: bool,
++}
++
++/// MASKED: the largest picture an NFT can carry inside its contract (RGB21 `preview`). A contract's
++/// global state is 64 KiB at most; 32 KiB leaves room for the rest of the token data.
++pub const MAX_EMBEDDED_PREVIEW: usize = 32 * 1024;
++
++/// MASKED: the picture as the contract's embedded preview: the same bytes and type as its `media`.
++pub(crate) fn embedded_preview(ty: &MediaType, bytes: &[u8]) -> Result<EmbeddedMedia, Error> {
++    if bytes.len() > MAX_EMBEDDED_PREVIEW {
++        return Err(Error::InvalidAttachments {
++            details: format!("an embedded picture can be {} KB at most (this one is {} KB)", MAX_EMBEDDED_PREVIEW / 1024, bytes.len().div_ceil(1024)),
++        });
++    }
++    let data = amplify::confinement::SmallBlob::try_from(bytes.to_vec()).map_err(|_| Error::InvalidAttachments { details: s!("the picture is too big to embed") })?;
++    Ok(EmbeddedMedia { ty: ty.clone(), data })
 +}
 +
 +fn uda_attachment(bytes: &[u8], mime: &str) -> Result<Attachment, Error> {
@@ -2659,6 +2745,11 @@ index a3a9f46..f50b1ee 100644
 +        Some((b, m)) => Some(uda_attachment(b, m)?),
 +        None => None,
 +    };
++    let preview = match (&media, &r.media, r.preview) {
++        (_, _, false) => None,
++        (Some(a), Some((bytes, _)), true) => Some(embedded_preview(&a.ty, bytes)?),
++        _ => return Err(Error::InvalidAttachments { details: s!("an embedded picture needs the NFT's picture") }),
++    };
 +    let attachments = r
 +        .attachments
 +        .iter()
@@ -2668,6 +2759,7 @@ index a3a9f46..f50b1ee 100644
 +    let index = TokenIndex::from(UDA_FIXED_INDEX);
 +    let token_data = TokenData {
 +        index,
++        preview,
 +        media,
 +        attachments: Confined::try_from(attachments)
 +            .map_err(|_| Error::InvalidAttachments { details: format!("no more than {MAX_ATTACHMENTS} attachments are supported") })?,
@@ -2710,7 +2802,7 @@ index a3a9f46..f50b1ee 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..9e0115d 100644
+index ca96b4a..1cd9053 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -3898,7 +3990,7 @@ index ca96b4a..9e0115d 100644
          }
      }
  
-@@ -10024,6 +10637,272 @@ mod send_end_tests {
+@@ -10024,6 +10637,314 @@ mod send_end_tests {
          assert!(kept.signed_psbt.is_none());
      }
  
@@ -3964,7 +4056,7 @@ index ca96b4a..9e0115d 100644
 +        let picture = vec![0x89, b'P', b'N', b'G', 7, 7, 7];
 +        let meta = br#"{"traits":{"Hat":"Cap"}}"#.to_vec();
 +        let txid = "cd".repeat(32);
-+        let recipe = || UdaRecipeIn { ticker: s!("RATS"), name: s!("RATS #7"), details: Some(s!("Hat: Cap")), precision: 0 };
++        let recipe = || UdaRecipeIn { ticker: s!("RATS"), name: s!("RATS #7"), details: Some(s!("Hat: Cap")), precision: 0, preview: false };
 +        let (asset_id, genesis) = wallet
 +            .uda_genesis_for(s!("RATS"), s!("RATS #7"), Some(s!("Hat: Cap")), 0, Some((picture.clone(), s!("image/png"))), vec![(meta.clone(), s!("application/json"))], txid.clone(), 3)
 +            .unwrap();
@@ -3992,6 +4084,48 @@ index ca96b4a..9e0115d 100644
 +        // once
 +        assert_eq!(wallet.adopt_uda_genesis(genesis, vec![]).unwrap().asset_id, asset_id);
 +        assert_eq!(wallet.list_assets(vec![AssetSchema::Uda]).unwrap().uda.unwrap().len(), 1);
++    }
++
++    /// An NFT that carries its picture inside its contract (RGB21 `preview`): minted by its claimer
++    /// or by the issuer, read back; the launchpad's check tells an embedded picture from a plain one;
++    /// too big a picture is refused.
++    #[test]
++    fn uda_with_embedded_picture() {
++        use crate::wallet::offline::MAX_EMBEDDED_PREVIEW;
++        use crate::wallet::rust_only::{UdaRecipeIn, check_uda_genesis};
++        let (mut wallet, _) = setup();
++        wallet.wallet_data.supported_schemas = vec![AssetSchema::Nia, AssetSchema::Uda];
++        let picture = vec![0x89, b'P', b'N', b'G', 3, 1, 4, 1, 5];
++        let txid = "ef".repeat(32);
++        let recipe = |preview| UdaRecipeIn { ticker: s!("WIZ"), name: s!("SecretWiz #2813"), details: Some(s!("Hat: Lunar Antennae")), precision: 0, preview };
++        let media = || Some((picture.clone(), s!("image/png")));
++        let net = wallet.bitcoin_network();
++        // minted by its claimer, the picture inside
++        let (asset_id, genesis) = wallet
++            .uda_genesis_for_ext(s!("WIZ"), s!("SecretWiz #2813"), Some(s!("Hat: Lunar Antennae")), 0, media(), vec![], txid.clone(), 1, true)
++            .unwrap();
++        assert_eq!(check_uda_genesis(&genesis, net, recipe(true), media(), vec![], &txid, 1).unwrap(), asset_id);
++        assert!(check_uda_genesis(&genesis, net, recipe(false), media(), vec![], &txid, 1).is_err(), "the collection embeds: a plain NFT isn't its");
++        let (_, plain) = wallet
++            .uda_genesis_for(s!("WIZ"), s!("SecretWiz #2813"), Some(s!("Hat: Lunar Antennae")), 0, media(), vec![], txid.clone(), 1)
++            .unwrap();
++        assert!(check_uda_genesis(&plain, net, recipe(true), media(), vec![], &txid, 1).is_err(), "nor the other way round");
++        seed_txo(&wallet, &txid, 1);
++        wallet.adopt_uda_genesis(genesis, vec![picture.clone()]).unwrap();
++        assert_eq!(wallet.uda_preview(&asset_id).unwrap(), Some((s!("image/png"), picture.clone())));
++        // issued by this wallet, the picture inside
++        seed_txo(&wallet, &"ab".repeat(32), 0);
++        let issued = wallet.issue_asset_uda_ext(s!("WIZ"), s!("SecretWiz #1"), None, 0, media(), vec![], true).unwrap();
++        assert_eq!(wallet.uda_preview(&issued.asset_id).unwrap(), Some((s!("image/png"), picture.clone())));
++        assert_eq!(issued.media.as_ref().map(|m| m.digest.clone()), Some(hex::encode(sha256_digest(&picture))), "the picture is committed as before");
++        // a plain one has none
++        seed_txo(&wallet, &"ac".repeat(32), 0);
++        let plain = wallet.issue_asset_uda(s!("WIZ"), s!("SecretWiz #2"), None, 0, media(), vec![]).unwrap();
++        assert_eq!(wallet.uda_preview(&plain.asset_id).unwrap(), None);
++        // limits: a picture to embed, and not too big
++        assert!(wallet.uda_genesis_for_ext(s!("WIZ"), s!("W"), None, 0, None, vec![], txid.clone(), 1, true).is_err());
++        let big = vec![7u8; MAX_EMBEDDED_PREVIEW + 1];
++        assert!(wallet.uda_genesis_for_ext(s!("WIZ"), s!("W"), None, 0, Some((big, s!("image/png"))), vec![], txid.clone(), 1, true).is_err());
 +    }
 +
 +    /// An NFT (UDA): issued with its picture, listed with the picture's digest, and its bytes kept
@@ -4171,7 +4305,7 @@ index ca96b4a..9e0115d 100644
      #[test]
      fn update_or_save_transfers_updates_outgoing_batch() {
          let (wallet, _) = setup();
-@@ -10051,6 +10930,7 @@ mod send_end_tests {
+@@ -10051,6 +10972,7 @@ mod send_end_tests {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  None,
@@ -4179,7 +4313,7 @@ index ca96b4a..9e0115d 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -12074,3 +12954,1458 @@ mod bfa_tests {
+@@ -12074,3 +12996,1458 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }
@@ -5639,7 +5773,7 @@ index ca96b4a..9e0115d 100644
 +    }
 +}
 diff --git a/src/wallet/rust_only.rs b/src/wallet/rust_only.rs
-index 4e07a9c..852f4f6 100644
+index 4e07a9c..4e9bc87 100644
 --- a/src/wallet/rust_only.rs
 +++ b/src/wallet/rust_only.rs
 @@ -3,6 +3,7 @@
@@ -5940,7 +6074,7 @@ index 4e07a9c..852f4f6 100644
          };
          let json = serde_json::to_string(&result_invalid).unwrap();
          let deserialized: ValidateConsignmentResult = serde_json::from_str(&json).unwrap();
-@@ -719,3 +912,1258 @@ mod tests {
+@@ -719,3 +912,1261 @@ mod tests {
          assert_eq!(IndexerProtocol::Esplora.to_string(), "Esplora");
      }
  }
@@ -6364,6 +6498,9 @@ index 4e07a9c..852f4f6 100644
 +    pub details: Option<String>,
 +    /// precision (0)
 +    pub precision: u8,
++    /// the picture embedded in the contract too (a collection that asks for it); absent: false
++    #[serde(default)]
++    pub preview: bool,
 +}
 +
 +/// MASKED: a launchpad's check of an NFT its claimer minted onto output `vout` of the claim
@@ -6394,7 +6531,7 @@ index 4e07a9c..852f4f6 100644
 +    if seal.txid.to_string() != txid.to_lowercase() || seal.vout.into_u32() != vout {
 +        return Err(bad("it isn't on the claim's output"));
 +    }
-+    let r = UdaRecipe { ticker: recipe.ticker, name: recipe.name, details: recipe.details, precision: recipe.precision, media, attachments };
++    let r = UdaRecipe { ticker: recipe.ticker, name: recipe.name, details: recipe.details, precision: recipe.precision, media, attachments, preview: recipe.preview };
 +    let expected = build_uda_genesis(chain_net, &r, seal, genesis.timestamp)?;
 +    if expected.contract_id() != contract.contract_id() {
 +        return Err(bad("its name, picture or traits differ"));
