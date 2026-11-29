@@ -39,7 +39,7 @@ const optAssetId = (v) => {
   return s;
 };
 /** A swap request's fields, checked for shape and size (the wallet checks the substance). */
-function swapParams(method, p) {
+export function swapParams(method, p) {
   const id = String(p.offerId ?? '');
   if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(id)) throw err(4000, 'offerId must be a short id.');
   const o = p.offer;
@@ -109,7 +109,7 @@ function swapParams(method, p) {
     const atts = Array.isArray(m.attachments) ? m.attachments : [];
     if (atts.length > 20) throw err(4000, 'listing.mint.attachments: too many files.');
     out.listing = { mint: {
-      recipe: { ticker: str(r.ticker, 8, 'recipe.ticker'), name: str(r.name, 60, 'recipe.name'), details: r.details == null ? null : String(r.details).slice(0, 255), precision: 0 },
+      recipe: { ticker: str(r.ticker, 8, 'recipe.ticker'), name: str(r.name, 60, 'recipe.name'), details: r.details == null ? null : String(r.details).slice(0, 255), precision: 0, ...(r.preview === true ? { preview: true } : {}) },
       media: { mime: str(md.mime, 40, 'media.mime'), data: str(md.data, 3_000_000, 'media.data') },
       attachments: atts.map((a) => ({ mime: str(a?.mime, 60, 'attachment.mime'), data: str(a?.data, 3_000_000, 'attachment.data') })),
       coin: { outpoint: String(coin.outpoint), sats: Number(coin.sats), script: str(coin.script, 200, 'coin.script') },
@@ -125,7 +125,7 @@ function swapParams(method, p) {
         const xa = Array.isArray(x.attachments) ? x.attachments : [];
         if (xa.length > 20) throw err(4000, 'listing.mint.nfts: too many files.');
         return {
-          recipe: { ticker: str(xr.ticker, 8, 'recipe.ticker'), name: str(xr.name, 60, 'recipe.name'), details: xr.details == null ? null : String(xr.details).slice(0, 255), precision: 0 },
+          recipe: { ticker: str(xr.ticker, 8, 'recipe.ticker'), name: str(xr.name, 60, 'recipe.name'), details: xr.details == null ? null : String(xr.details).slice(0, 255), precision: 0, ...(xr.preview === true ? { preview: true } : {}) },
           media: { mime: str(xm.mime, 40, 'media.mime'), data: str(xm.data, 3_000_000, 'media.data') },
           attachments: xa.map((y) => ({ mime: str(y?.mime, 60, 'attachment.mime'), data: str(y?.data, 3_000_000, 'attachment.data') })),
           sealVout: Number(x.sealVout),
@@ -226,6 +226,9 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
     switch (method) {
       case 'getNetwork': return NETS[net].unisat;
       case 'getChain': return chainInfo(net);
+      // what this MASKED can do, for a site that can't read the extension's provider (the phone app's Market tab): the same
+      // flags the extension's window.masked.rgb carries (mint several NFTs in one claim, 2.32.2; with the picture inside, 2.32.15)
+      case 'getCapabilities': return { rgb: { mintBatchMax: 10, mintEmbed: true } };
       case 'getAccounts': return connected ? [pub.address] : [];
       case 'requestAccounts': {
         if (connected) return [pub.address];

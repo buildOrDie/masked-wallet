@@ -1249,3 +1249,23 @@ test('an NFT listing carries its files, each checked against its fingerprint bef
   assert.throws(() => listingMedia({ media: [{ digest, data: Buffer.from([1]).toString('base64') }] }), /does not match/);
   assert.throws(() => listingMedia({ media: [{ digest: 'xx', data: '' }] }), /fingerprint/);
 });
+
+test('requests: a mint whose NFTs carry their picture inside keeps `preview` through the site request check (2.32.15)', async () => {
+  const { swapParams } = await import('../src/dapp/requests.mjs');
+  const script = '5120' + 'ab'.repeat(32);
+  const nft = (n, preview) => ({ recipe: { ticker: 'WIZ', name: `SecretWiz #${n}`, details: null, precision: 0, ...(preview === undefined ? {} : { preview }) }, media: { mime: 'image/png', data: 'AA==' }, attachments: [], sealVout: n });
+  const req = (mint) => ({ offerId: 'c0123456789aa', network: 'Signet', offer: { amount: '1', priceSats: '1000' }, listing: { mint: { ...nft(1, true), coin: { outpoint: `${'cd'.repeat(32)}:0`, sats: 2000, script }, payout: { script, sats: 1000 }, back: { script, sats: 500 }, sealSats: 330, ...mint } } });
+  const one = swapParams('rgbInstantBuy', req({}));
+  assert.equal(one.listing.mint.recipe.preview, true, 'kept on a single mint');
+  const many = swapParams('rgbInstantBuy', req({ nfts: [nft(1, true), nft(2, true)] }));
+  assert.deepEqual(many.listing.mint.nfts.map((x) => x.recipe.preview), [true, true], 'kept on each NFT of a batch');
+  const plain = swapParams('rgbInstantBuy', req({ recipe: nft(1).recipe, nfts: [nft(1), nft(2, 'yes')] }));
+  assert.equal('preview' in plain.listing.mint.recipe, false, 'absent stays absent');
+  assert.deepEqual(plain.listing.mint.nfts.map((x) => 'preview' in x.recipe), [false, false], 'only `true` counts');
+});
+
+test('requests: getCapabilities tells the app\'s Market tab what this MASKED can mint, without connecting', async () => {
+  const { makeHandler } = await import('../src/dapp/requests.mjs');
+  const handle = makeHandler({ getPublic: async () => ({ address: 'tb1qexample', net: 'signet' }), getTrade: async () => null, getSites: async () => ({}), setSites: async () => {}, openApproval: async () => { throw new Error('no approval expected'); }, emitTo: () => {} });
+  assert.deepEqual(await handle('https://signet.maskedwallet.com', 'getCapabilities', {}), { rgb: { mintBatchMax: 10, mintEmbed: true } });
+});
