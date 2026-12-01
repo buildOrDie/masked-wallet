@@ -1488,4 +1488,9 @@ export const ZH_CN = {
   "What each token holds (free to send or list, in listings, arriving), every RGB output and what keeps it busy, and how to free it.": "每个代币的分布（可发送或挂单、挂单中、待到账），每个 RGB 输出及其占用原因，以及如何释放。",
   "· activity, locked tokens, outputs, backup": "· 活动、锁定的代币、输出、备份",
   "Send Signet coins here, for example from your MASKED Signet Public balance.": "将 Signet 币发送到这里，例如从你的 MASKED Signet 公开余额发送。",
+  // launchpad claim approval (2.32.17): matched whole, so "minted" no longer hits "{0} mint{1}"
+  "NFT, minted in this claim": "NFT，在本次领取中铸造",
+  "NFTs, minted in this claim": "NFT，在本次领取中铸造",
+  "A launchpad claim: MASKED mints this NFT from the collection's files onto an output of yours in the payment transaction and signs its part. The launchpad checks the NFT and sends the transaction while your claim holds. The NFT shows after one confirmation. If the claim isn't completed in time, it never goes through: nothing is paid.": "发射台领取：MASKED 用该系列的文件把这个 NFT 铸造到你在付款交易中的一个输出上，并签署你的部分。发射台检查 NFT 后，在你的领取有效期内发送交易。NFT 在一次确认后显示。如果领取没有及时完成，交易不会发出：你不用付任何费用。",
+  "A launchpad claim for {0} NFTs: MASKED mints each one from the collection's files onto its own output of yours, all in the one payment transaction, and signs its part. The launchpad checks every NFT and sends the transaction while your claim holds. They show after one confirmation. If the claim isn't completed in time, it never goes through: nothing is paid.": "发射台领取 {0} 个 NFT：MASKED 用该系列的文件把每个 NFT 分别铸造到你自己的一个输出上，全部在同一笔付款交易中，并签署你的部分。发射台检查每个 NFT 后，在你的领取有效期内发送交易。它们在一次确认后显示。如果领取没有及时完成，交易不会发出：你不用付任何费用。",
 };
