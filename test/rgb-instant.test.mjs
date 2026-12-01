@@ -1267,5 +1267,34 @@ test('requests: a mint whose NFTs carry their picture inside keeps `preview` thr
 test('requests: getCapabilities tells the app\'s Market tab what this MASKED can mint, without connecting', async () => {
   const { makeHandler } = await import('../src/dapp/requests.mjs');
   const handle = makeHandler({ getPublic: async () => ({ address: 'tb1qexample', net: 'signet' }), getTrade: async () => null, getSites: async () => ({}), setSites: async () => {}, openApproval: async () => { throw new Error('no approval expected'); }, emitTo: () => {} });
-  assert.deepEqual(await handle('https://signet.maskedwallet.com', 'getCapabilities', {}), { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true } });
+  assert.deepEqual(await handle('https://signet.maskedwallet.com', 'getCapabilities', {}), { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true, royalty: true } });
+});
+
+test('royalty (2.32.17): the seller signs the price less the royalty; the buyer pays it in one more output, checked', async () => {
+  const chain = fakeChain();
+  // seller
+  const s = wallet({ name: 'royseller', lib: fakeLib(), chain, rgb: [unspent('a', 0, [tok(500)])] });
+  await s.w.instantList({ offerId: 'swroyalty0001', assetId: ASSET, amount: '500', priceSats: '20000', feeRate: 2, market: 'https://maskedwallet.com', token: 'ab'.repeat(24), royalty: { sats: '1000' } }, s.store);
+  assert.deepEqual(s.log.find((x) => x[0] === 'presign'), ['presign', `${T('a')}:0`, '500', '19000'], 'signed for 20,000 less the 1,000 royalty');
+  assert.equal(s.mem.swroyalty0001.royaltySats, '1000');
+  await assert.rejects(s.w.instantList({ offerId: 'swroyalty0002', assetId: ASSET, amount: '500', priceSats: '20000', royalty: { sats: '2500' } }, s.store), /above 10%/);
+  // buyer
+  const seller = `${T('b')}:0`, coin = `${T('d')}:1`;
+  chain.outs[seller] = { sats: 1000, script: '5120sell' };
+  chain.outs[coin] = { sats: 30000, script: '5120buy', tx: 'dd' };
+  const TR = `5120${'ab'.repeat(32)}`;
+  const info = { sellerOutpoint: seller, sellerSats: 1000, sellerScript: '5120sell', payoutSats: 20000, opretScript: '6a20', templateTxid: T('6') };
+  const listing = { psbt: JSON.stringify({ sig: true, info }), consignment: b64(enc({ valid: true, contractId: ASSET, sealAmount: 500 })), templateTxid: T('6'), royalty: { sats: '1000', script: TR } };
+  const offer = { offerId: 'swroyalty0003', assetId: ASSET, amount: '500', priceSats: '20000', state: 'OPEN' };
+  const mk = () => { const b = wallet({ name: 'roybuyer', lib: fakeLib(), chain, coins: [{ outpoint: coin, txout: { value: 30000 }, is_spent: false }] }); b.w.royaltyOutput = (p, script, sats) => { b.log.push(['royalty', script, String(sats)]); return p; }; return b; };
+  const b = mk();
+  assert.equal((await b.w.instantBuy({ offerId: offer.offerId, network: 'Signet', offer, listing, feeRate: 2 }, b.store)).txid, T('f'));
+  assert.deepEqual(b.log.find((x) => x[0] === 'royalty'), ['royalty', TR, '1000'], 'the royalty\'s output is added');
+  // the same listing without its royalty: the seller's signed price doesn't match, nothing is paid
+  const before = chain.posted.length;
+  const x = mk();
+  await assert.rejects(x.w.instantBuy({ offerId: 'swroyalty0004', network: 'Signet', offer: { ...offer, offerId: 'swroyalty0004' }, listing: { ...listing, royalty: undefined }, feeRate: 2 }, x.store), /signed price/);
+  const y = mk();
+  await assert.rejects(y.w.instantBuy({ offerId: 'swroyalty0005', network: 'Signet', offer: { ...offer, offerId: 'swroyalty0005' }, listing: { ...listing, royalty: { sats: '1000' } }, feeRate: 2 }, y.store), /address is not valid/);
+  assert.equal(chain.posted.length, before);
 });

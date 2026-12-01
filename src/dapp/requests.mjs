@@ -3,7 +3,7 @@
 // goes to openApproval, which shows the wallet's approval screen. The caller supplies where things are stored.
 import * as btc from '@scure/btc-signer';
 import { bech32m, hex } from '@scure/base';
-import { BUY_FEE_MIN } from '../rgb/swap.mjs';
+import { BUY_FEE_MIN, royaltyOf } from '../rgb/swap.mjs';
 
 export const NETS = {
   main: { ord: 'https://ordinals.com', api: 'https://mempool.space/api/', unisat: 'livenet', chain: 'BITCOIN_MAINNET', name: 'Bitcoin Mainnet' },
@@ -71,6 +71,8 @@ export function swapParams(method, p) {
     if (!(u.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(u.hostname))) throw err(4000, 'market must be an https address.');
     if (!/^[0-9a-f]{32,128}$/.test(String(p.token || ''))) throw err(4000, 'token (the seller token from listing) is required.');
     out.market = u.origin + u.pathname.replace(/\/+$/, ''); out.token = String(p.token);
+    // the collection's royalty on resale (2.32.17), from the market's offer: the seller signs the price less it
+    if (p.royalty != null) out.royalty = royaltyParam(p.royalty, offer.priceSats, false);
   }
   if (method === 'rgbInstantCancel' && p.sellerOutpoint != null) {
     // a listing another copy of this wallet made: cancelled from its output (the market shows it)
@@ -138,6 +140,8 @@ export function swapParams(method, p) {
     out.listing = { psbt: str(l.psbt, 20_000, 'listing.psbt'), consignment: str(l.consignment, 4_000_000, 'listing.consignment'), templateTxid: str(l.templateTxid, 64, 'listing.templateTxid') };
     // a co-signed claim (a launchpad): the seller's signature comes last, from the launchpad, while the claim holds
     if (l.cosign === true) out.listing.cosign = true;
+    // the collection's royalty (2.32.17): the buyer's wallet pays it in one more output, out of the seller's price
+    if (l.royalty != null) out.listing.royalty = royaltyParam(l.royalty, offer.priceSats, true);
     // an NFT listing's files (picture, metadata.json): the wallet checks each against the NFT
     if (Array.isArray(l.media)) {
       if (l.media.length > 21) throw err(4000, 'listing.media: too many files.');
@@ -145,6 +149,12 @@ export function swapParams(method, p) {
     }
   }
   return out;
+}
+/** A royalty as a site sends it ({ sats, script?, address? }), checked like the wallet will (royaltyOf). */
+function royaltyParam(v, priceSats, needScript) {
+  let r;
+  try { r = royaltyOf(v, priceSats, { needScript }); } catch (e) { throw err(4000, String(e?.message || e)); }
+  return r ? { sats: String(r.sats), ...(r.script ? { script: r.script } : {}), ...(r.address ? { address: r.address.replace(/[^a-z0-9]/gi, '') } : {}) } : undefined;
 }
 /** A listing in lots: 2 to MAX_LOTS Instant listings of one token, made from one split. */
 export const MAX_LOTS = 10;
@@ -228,7 +238,7 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
       case 'getChain': return chainInfo(net);
       // what this MASKED can do, for a site that can't read the extension's provider (the phone app's Market tab): the same
       // flags the extension's window.masked.rgb carries (mint several NFTs in one claim, 2.32.2; with the picture inside, 2.32.15)
-      case 'getCapabilities': return { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true } };
+      case 'getCapabilities': return { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true, royalty: true } };
       case 'getAccounts': return connected ? [pub.address] : [];
       case 'requestAccounts': {
         if (connected) return [pub.address];

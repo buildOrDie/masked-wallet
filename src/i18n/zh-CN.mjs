@@ -1493,4 +1493,7 @@ export const ZH_CN = {
   "NFTs, minted in this claim": "NFT，在本次领取中铸造",
   "A launchpad claim: MASKED mints this NFT from the collection's files onto an output of yours in the payment transaction and signs its part. The launchpad checks the NFT and sends the transaction while your claim holds. The NFT shows after one confirmation. If the claim isn't completed in time, it never goes through: nothing is paid.": "发射台领取：MASKED 用该系列的文件把这个 NFT 铸造到你在付款交易中的一个输出上，并签署你的部分。发射台检查 NFT 后，在你的领取有效期内发送交易。NFT 在一次确认后显示。如果领取没有及时完成，交易不会发出：你不用付任何费用。",
   "A launchpad claim for {0} NFTs: MASKED mints each one from the collection's files onto its own output of yours, all in the one payment transaction, and signs its part. The launchpad checks every NFT and sends the transaction while your claim holds. They show after one confirmation. If the claim isn't completed in time, it never goes through: nothing is paid.": "发射台领取 {0} 个 NFT：MASKED 用该系列的文件把每个 NFT 分别铸造到你自己的一个输出上，全部在同一笔付款交易中，并签署你的部分。发射台检查每个 NFT 后，在你的领取有效期内发送交易。它们在一次确认后显示。如果领取没有及时完成，交易不会发出：你不用付任何费用。",
+  // a collection's royalty on resale (2.32.17)
+  "Royalty": "版税",
+  "Of which royalty": "其中版税",
 };

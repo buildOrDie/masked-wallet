@@ -117,6 +117,9 @@
       // 2.32.16: a mint's fee is the rate the site picked (at least 1 sat/vB), sized as the mint is built. The launchpad
       // asks for this version to mint, so what it shows is what MASKED charges
       mintFee: true,
+      // 2.32.17: a collection's royalty on resale: listInstant({ …, royalty: { sats } }) signs the price less it, and
+      // buyInstant pays listing.royalty ({ sats, script, address }) in one more output of the purchase
+      royalty: true,
       /** buyer, several at once: { items: [{ offerId, offer, listing }], network, feeRate? } → { results: [{ offerId, txid } | { offerId, error }] }. One approval, cheapest first; from 2.30 up to 10 in one transaction (they share its txid) */
       buyInstantMany: (o = {}) => request('rgbInstantBuyMany', o),
       /** seller: { offerId, offer, feeRate? } → { stage, txid } (moves the signed output: an on-chain transaction) */

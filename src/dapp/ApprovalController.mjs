@@ -325,7 +325,8 @@ export class ApprovalController {
         let host = ''; try { host = new URL(P.market).host; } catch { throw new Error('The market address is not valid.'); }
         const rate = rgbRate(P, r);
         const vb = instantMoveVbytes(1);
-        return { nft: true, n: items.length, shown: `${items.length} NFT${items.length === 1 ? '' : 's'}`, price: items.reduce((t, x) => t + Number(x.offer.priceSats), 0), each: items.map((x) => ({ name: x.nft?.name || '', price: Number(x.offer.priceSats) })), market: host, rate, vb, fee: Math.ceil(rate * vb) };
+        const roy = items.reduce((t, x) => t + Number(x.royalty?.sats || 0), 0);
+        return { nft: true, n: items.length, shown: `${items.length} NFT${items.length === 1 ? '' : 's'}`, price: items.reduce((t, x) => t + Number(x.offer.priceSats), 0), ...(roy ? { royalty: { sats: roy } } : {}), each: items.map((x) => ({ name: x.nft?.name || '', price: Number(x.offer.priceSats), royalty: Number(x.royalty?.sats || 0) })), market: host, rate, vb, fee: Math.ceil(rate * vb) };
       }
       if (m === 'rgbInstantBuyMany') {
         if (!r.service.canPresign) throw new Error('This MASKED version can\'t do Instant listings yet. Update MASKED.');
@@ -368,8 +369,11 @@ export class ApprovalController {
         const mint = m === 'rgbInstantBuy' && P.listing?.mint ? P.listing.mint : null;
         const nMint = mint ? Math.max(1, Array.isArray(mint.nfts) ? mint.nfts.length : 1) : 0;
         const vb = mint ? txVbytes([P2TR_SCRIPT, mint.coin?.script || P2TR_SCRIPT], [OPRET_SCRIPT, mint.payout?.script || P2TR_SCRIPT, mint.back?.script || P2TR_SCRIPT, ...Array(nMint).fill(P2TR_SCRIPT), P2TR_SCRIPT])
-          : m === 'rgbInstantBuy' ? instantBuyVbytes(1, true) : instantMoveVbytes(1);
+          : m === 'rgbInstantBuy' ? instantBuyVbytes(1, true, P2TR_SCRIPT, P.listing?.royalty?.script || '') : instantMoveVbytes(1);
         const fee = Math.ceil(rate * vb);
+        // a collection's royalty (2.32.17): out of the price, to the collection (the buyer's wallet pays its output)
+        const royalty = m === 'rgbInstantBuy' ? P.listing?.royalty : m === 'rgbInstantList' ? P.royalty : null;
+        if (royalty) base.royalty = { sats: Number(royalty.sats), address: royalty.address || '' };
         const seal = mint ? (Number(mint.sealSats) || INSTANT_SEAL_SATS) * nMint : INSTANT_SEAL_SATS;
         if (m === 'rgbInstantBuy') return { ...base, fee, rate, vb, seal, topUp: topUpFor(r, base.price + fee + seal) };
         if (m === 'rgbInstantList') {
@@ -709,7 +713,7 @@ export class ApprovalController {
       case 'rgbInstantList': step('Waiting for RGB…'); return this.rgbBusy(async () => {
         prepared(''); const r = app.rgb, P = a.params, o = P.offer;
         await this.rgbBackedUp(r);
-        const out = await r.service.instantList({ offerId: P.offerId, assetId: o.assetId, amount: o.amount, priceSats: o.priceSats, feeRate: rgbRate(P, r), market: P.market, token: P.token, onStep: step });
+        const out = await r.service.instantList({ offerId: P.offerId, assetId: o.assetId, amount: o.amount, priceSats: o.priceSats, feeRate: rgbRate(P, r), market: P.market, token: P.token, royalty: P.royalty || null, onStep: step });
         await this.rgbBackedUp(r).catch(() => {});
         later(r);
         return out;
@@ -730,7 +734,7 @@ export class ApprovalController {
         for (let k = 0; k < n; k++) {
           const x = P.items[k], o = x.offer;
           try {
-            const out = await r.service.instantList({ offerId: x.offerId, assetId: o.assetId, amount: o.amount, priceSats: o.priceSats, feeRate: rgbRate(P, r), market: P.market, token: x.token, onStep: (t) => step(`${k + 1} of ${n}: ${t}`) });
+            const out = await r.service.instantList({ offerId: x.offerId, assetId: o.assetId, amount: o.amount, priceSats: o.priceSats, feeRate: rgbRate(P, r), market: P.market, token: x.token, royalty: x.royalty || null, onStep: (t) => step(`${k + 1} of ${n}: ${t}`) });
             results.push({ offerId: x.offerId, ...out });
           } catch (e) { results.push({ offerId: x.offerId, error: rgbError(e, r.profile) }); }
         }

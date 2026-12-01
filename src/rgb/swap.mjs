@@ -73,9 +73,29 @@ export function txVbytes(inScripts, outScripts) {
 /** An OP_RETURN with a 32-byte RGB commitment, and a taproot output: for sizing. */
 export const OPRET_SCRIPT = `6a20${'00'.repeat(32)}`;
 export const P2TR_SCRIPT = `5120${'00'.repeat(32)}`;
+/**
+ * A collection's royalty on resale (2.32.17): one more output in the purchase, paid out of the seller's price (the
+ * seller signs the price less the royalty; the buyer's wallet adds the royalty's output). At most ROYALTY_MAX_BPS of
+ * the price, ROYALTY_MIN_SATS at least (an output below that isn't relayed). `r`: { sats, script? (hex), address? }.
+ * null: no royalty. Throws for one that isn't valid.
+ */
+export const ROYALTY_MAX_BPS = 1000;
+export const ROYALTY_MIN_SATS = 330;
+export function royaltyOf(r, priceSats, { needScript = true } = {}) {
+  if (r == null || r === false) return null;
+  if (typeof r !== 'object' || !/^\d{1,16}$/.test(String(r.sats ?? ''))) throw new Error('The listing\'s royalty is not valid.');
+  const sats = BigInt(String(r.sats)), price = BigInt(String(priceSats));
+  if (sats === 0n) return null;
+  if (sats < BigInt(ROYALTY_MIN_SATS)) throw new Error(`The listing's royalty is below ${ROYALTY_MIN_SATS} sats.`);
+  if (sats * 10_000n > price * BigInt(ROYALTY_MAX_BPS)) throw new Error(`The listing's royalty is above ${ROYALTY_MAX_BPS / 100}% of its price.`);
+  const script = r.script == null ? '' : String(r.script).toLowerCase();
+  // a segwit output: v0 (P2WPKH, P2WSH) or v1 (taproot)
+  if ((needScript || script) && !/^(0014[0-9a-f]{40}|0020[0-9a-f]{64}|5120[0-9a-f]{64})$/.test(script)) throw new Error('The listing\'s royalty address is not valid.');
+  return { sats, script, address: String(r.address || '').slice(0, 100) };
+}
 /** An Instant purchase, sized before the coins are known: the seller's coin and `coins` of the buyer's (taproot). */
-export const instantBuyVbytes = (coins = 1, change = true, payoutScript = P2TR_SCRIPT) =>
-  txVbytes([P2TR_SCRIPT, ...Array(coins).fill(P2TR_SCRIPT)], [OPRET_SCRIPT, payoutScript, P2TR_SCRIPT, ...(change ? [P2TR_SCRIPT] : [])]);
+export const instantBuyVbytes = (coins = 1, change = true, payoutScript = P2TR_SCRIPT, royaltyScript = '') =>
+  txVbytes([P2TR_SCRIPT, ...Array(coins).fill(P2TR_SCRIPT)], [OPRET_SCRIPT, payoutScript, P2TR_SCRIPT, ...(change ? [P2TR_SCRIPT] : []), ...(royaltyScript ? [royaltyScript] : [])]);
 /** Most Instant listings one combined purchase takes (the RGB engine's limit). */
 export const COMBINED_MAX = 10;
 /**

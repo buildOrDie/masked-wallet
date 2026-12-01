@@ -7,10 +7,19 @@ import * as btc from '@scure/btc-signer';
 import { hex, base64 } from '@scure/base';
 import { sha256 } from '@noble/hashes/sha256';
 import { isInvoiceV1, readInvoiceV1, invoiceIdOf, pickEndpoint, newSenderKey, sharedKeys, deliverConsignment, endpointUrl, rpc, PROXY_V1 } from './proxyV1.mjs';
-import { SEAL_SATS, SEAL_OUTPUT, SWAP_SIZE_VB, b64, buyerOutputs, outpointOf, completionBlocker, readOffer, buyerCoinFor, offerable, heldBreakdown, payoutFor, changedTerms, unb64, exactCoinFor, freeSellerCoinFor, sendCoinsFor, instantAmounts, unitsOf, INSTANT_SEAL_OUTPUT, INSTANT_SEAL_SATS, payCoinsFor, txVbytes, OPRET_SCRIPT, P2TR_SCRIPT, BUY_FEE_MIN, COMBINED_MAX, payCoinsForCombined } from './swap.mjs';
+import { SEAL_SATS, SEAL_OUTPUT, SWAP_SIZE_VB, b64, buyerOutputs, outpointOf, completionBlocker, readOffer, buyerCoinFor, offerable, heldBreakdown, payoutFor, changedTerms, unb64, exactCoinFor, freeSellerCoinFor, sendCoinsFor, instantAmounts, unitsOf, INSTANT_SEAL_OUTPUT, INSTANT_SEAL_SATS, payCoinsFor, txVbytes, OPRET_SCRIPT, P2TR_SCRIPT, BUY_FEE_MIN, COMBINED_MAX, payCoinsForCombined, royaltyOf } from './swap.mjs';
 import { RGB_UTXO_SATS, RGB_KEEP_SPARE } from './config.mjs';
 import { keptFetch } from './rgbFetch.mjs';
 import { mediaStore } from './mediaStore.mjs';
+/** What the seller's listing pays it: the price, less the collection's royalty (2.32.17) the buyer pays on its own. */
+const sellerNet = (e) => BigInt(e.priceSats) - BigInt(e.royaltySats || 0);
+/** The PSBT (base64) with one more output at the end (a royalty, 2.32.17). Inputs, their data and signatures stay. */
+export function withOutput(psbtB64, script, sats) {
+  const tx = btc.Transaction.fromPSBT(base64.decode(String(psbtB64)), { allowUnknownOutputs: true, allowUnknownInputs: true, allowUnknown: true, disableScriptCheck: true });
+  // true: past scure's "signed outputs" guard: the one signed input is SIGHASH_SINGLE (it covers output 1 only)
+  tx.addOutput({ script: hex.decode(String(script)), amount: BigInt(sats) }, true);
+  return base64.encode(tx.toPSBT());
+}
 
 /** rgb-lib names for our network ids. Utexo's custom Signet uses Signet rules too. */
 const NETWORKS = { mainnet: 'Mainnet', signet: 'Signet', utexo: 'Signet', testnet: 'Testnet', testnet4: 'Testnet4', regtest: 'Regtest' };
@@ -1873,9 +1882,11 @@ export class LiteWallet {
    * ({ stage: 'ready', psbt, consignment, templateTxid, sellerOutpoint }); otherwise the tokens move first
    * ({ stage: 'moving', txid }) and `instantProgress` signs it once that transaction confirms.
    */
-  async instantList({ offerId, assetId, amount, priceSats, feeRate, market = '', token = '', onStep = (_t) => {} }, store) {
+  async instantList({ offerId, assetId, amount, priceSats, feeRate, market = '', token = '', royalty = null, onStep = (_t) => {} }, store) {
     this.requirePresign();
     const o = readOffer({ assetId, amount, priceSats }, offerId);
+    // the collection's royalty (2.32.17): the listing pays the seller the price less it; the buyer adds its output
+    const roy = royaltyOf(royalty, o.priceSats, { needScript: false });
     let prev = store.get(o.offerId);
     // signed, but its signature was dropped to free browser storage before the market had it: the market still shows it
     // "going live" and asks again (Check now / Finish listing). Its tokens are on their own output, so it's signed again
@@ -1912,7 +1923,7 @@ export class LiteWallet {
     this.syncOwnUnconfirmed(store);
     const unspents = this.listable(plain(this.wallet.listUnspents(false)) || []);
     // market and token: where this wallet sends the signed listing when it's signed later (after the move)
-    const base = { role: 'seller', assetId: o.assetId, amount: String(o.amount), priceSats: String(o.priceSats), market: String(market), token: String(token), at: Date.now() };
+    const base = { role: 'seller', assetId: o.assetId, amount: String(o.amount), priceSats: String(o.priceSats), ...(roy ? { royaltySats: String(roy.sats) } : {}), market: String(market), token: String(token), at: Date.now() };
     // never an output this wallet's own unconfirmed move already spent
     const avoid = new Set([...this.reserved, ...pendingSpent]);
     const exact = exactCoinFor(unspents, o.assetId, o.amount, avoid);
@@ -1968,7 +1979,7 @@ export class LiteWallet {
       return this.instantView(offerId, e); // the move hasn't settled yet
     }
     const payout = await this.payoutScript();
-    const r = plain(await this.wallet.presignSale(online, e.assetId, BigInt(e.amount), coin.outpoint, payout, BigInt(e.priceSats), 1));
+    const r = plain(await this.wallet.presignSale(online, e.assetId, BigInt(e.amount), coin.outpoint, payout, sellerNet(e), 1));
     const media = await this.nftFiles(e.assetId);
     const next = { ...e, moveHex: undefined, stage: 'ready', payoutPublic: payout === this.payoutHex, coin: String(r.sellerOutpoint), psbt: String(r.psbt), consignment: b64(Uint8Array.from(r.consignment)), templateTxid: String(r.templateTxid), sellerSats: String(r.sellerSats), ...(media.length ? { media } : {}), at: Date.now() };
     store.set(offerId, next);
@@ -2153,7 +2164,7 @@ export class LiteWallet {
   async presignLot(offerId, e, store) {
     const online = this.requireOnline();
     const payout = await this.payoutScript();
-    const r = plain(await this.wallet.presignSale(online, e.assetId, BigInt(e.amount), String(e.coin), payout, BigInt(e.priceSats), 1));
+    const r = plain(await this.wallet.presignSale(online, e.assetId, BigInt(e.amount), String(e.coin), payout, sellerNet(e), 1));
     const media = await this.nftFiles(e.assetId);
     const next = { ...e, moveHex: e.moveHex, stage: 'ready', waiting: '', payoutPublic: payout === this.payoutHex, coin: String(r.sellerOutpoint), psbt: String(r.psbt), consignment: b64(Uint8Array.from(r.consignment)), templateTxid: String(r.templateTxid), sellerSats: String(r.sellerSats), ...(media.length ? { media } : {}), at: Date.now() };
     store.set(offerId, next);
@@ -2463,7 +2474,9 @@ export class LiteWallet {
     if (l.cosign && !this.canCosign) throw new Error('This MASKED build can\'t complete launchpad claims yet. Update MASKED, then try again.');
     try { info = plain(l.cosign ? this.lib.WasmWallet.cosignedListingInfo(String(l.psbt || '')) : this.lib.WasmWallet.presignedListingInfo(String(l.psbt || ''))); } catch (e) { throw new Error(`The listing does not check out: ${e?.message || e}`); }
     if (String(info.templateTxid) !== String(l.templateTxid)) throw new Error('The listing does not match its transfer.');
-    if (BigInt(String(info.payoutSats)) - BigInt(String(info.sellerSats)) !== o.priceSats) throw new Error('The signed price is not the offer\'s price.');
+    // a collection's royalty (2.32.17): the seller signed the price less it, and the buyer pays it in its own output
+    const roy = l.cosign ? null : royaltyOf(l.royalty, o.priceSats);
+    if (BigInt(String(info.payoutSats)) - BigInt(String(info.sellerSats)) !== o.priceSats - (roy ? roy.sats : 0n)) throw new Error(roy ? 'The signed price is not the offer\'s price less its royalty.' : 'The signed price is not the offer\'s price.');
     // the seller's output is still there, and is what the signature says (both asked at once)
     const [st, sv] = String(info.sellerOutpoint).split(':');
     const [si, spent] = await Promise.all([this.outpointInfo(info.sellerOutpoint), this.esplora(`/tx/${st}/outspend/${sv}`).then((x) => x.json()).then((j) => !!j?.spent)]);
@@ -2489,7 +2502,7 @@ export class LiteWallet {
     // an NFT (RGB21): sold whole, received on an invoice for any asset (a token amount doesn't apply)
     const nft = schema === 'Uda';
     if (nft && o.amount !== 1n) throw new Error('An NFT is sold whole: the offer must be for 1.');
-    return { info, si, consignment, check, nft };
+    return { info, si, consignment, check, nft, roy };
   }
   /** Buyer: check an Instant listing and buy it in one go: sign, broadcast, and hand the transfer to this wallet. */
   async instantBuy({ offerId, network, offer, listing, feeRate, quick = false, onStep = (_t) => {} }, store) {
@@ -2522,7 +2535,7 @@ export class LiteWallet {
     // picks from what it already knows are checked unspent on the block server below; it syncs only when they aren't
     const pre = await this.instantListingFetch(o, l);
     lap('check');
-    const { info, si, consignment, check, nft } = pre;
+    const { info, si, consignment, check, nft, roy } = pre;
     if (nft && !this.canNft) throw new Error('This MASKED build can\'t hold NFTs yet. Update MASKED, then try again.');
     // an NFT's files must come with its listing (its wallet refuses the NFT without them): checked before paying
     if (nft) listingMedia(l);
@@ -2531,7 +2544,7 @@ export class LiteWallet {
     // economy rates below 1 sat/vB are fine here: the fee is worked out below, not by the RGB engine (2.29.29)
     const rate = Math.max(BUY_FEE_MIN, Number(feeRate) || 1);
     // the size from the real scripts: the seller's coin, the buyer's coins; commitment, payout, seal, change
-    const feeFor = (ins, change = true) => BigInt(Math.ceil(rate * txVbytes([info.sellerScript || P2TR_SCRIPT, ...ins], [OPRET_SCRIPT, info.payoutScript || P2TR_SCRIPT, P2TR_SCRIPT, ...(change ? [P2TR_SCRIPT] : [])])));
+    const feeFor = (ins, change = true) => BigInt(Math.ceil(rate * txVbytes([info.sellerScript || P2TR_SCRIPT, ...ins], [OPRET_SCRIPT, info.payoutScript || P2TR_SCRIPT, P2TR_SCRIPT, ...(change ? [P2TR_SCRIPT] : []), ...(roy ? [roy.script] : [])])));
     const perInput = feeFor([P2TR_SCRIPT, P2TR_SCRIPT]) - feeFor([P2TR_SCRIPT]);
     const base = o.priceSats + BigInt(INSTANT_SEAL_SATS);
     // confirmed coins first; change from this wallet's last trade too, and several coins if one isn't enough. From
@@ -2564,7 +2577,10 @@ export class LiteWallet {
     if (paid - base - feeFor(bis.map((b) => b.script), change > 0n) < 0n) throw new Error('Not enough bitcoin for the price and the network fee.');
     const inputs = pay.coins.map((c, k) => ({ outpoint: c.outpoint, sats: bis[k].sats, script: bis[k].script, tx: bis[k].tx }));
     // the seller's transaction too: the engine signs only with the previous transaction of every input in hand
-    const unsigned = this.lib.WasmWallet.presignedBuyPsbt(String(l.psbt), inputs, seal, change > 0n ? { script: await this.ownScript(), sats: Number(change) } : null, si.tx || null);
+    let unsigned = this.lib.WasmWallet.presignedBuyPsbt(String(l.psbt), inputs, seal, change > 0n ? { script: await this.ownScript(), sats: Number(change) } : null, si.tx || null);
+    // the royalty's output, last: the seller's signature covers its input and output 1 only (SIGHASH_SINGLE), and the
+    // final check below (the seller's signature against the whole transaction) refuses anything that broke it
+    if (roy) unsigned = (/** @type {any} */ (this).royaltyOutput || withOutput)(unsigned, roy.script, roy.sats);
     const signed = this.sign(unsigned);
     const txHex = l.cosign ? this.lib.WasmWallet.psbtExtractHexCosigned(signed) : this.extractHex(signed);
     const txid = l.cosign ? this.lib.WasmWallet.checkCosignedPartial(String(l.psbt), txHex, seal) : this.lib.WasmWallet.checkPresignedFinal(String(l.psbt), txHex, seal);
@@ -2727,6 +2743,8 @@ export class LiteWallet {
     try {
       os = items.map((x) => readOffer(x.offer, x.offerId));
       if (os.some((o) => o.state && o.state !== 'OPEN')) return notPaid('A listing is not open any more.');
+      // a listing with a royalty (2.32.17) is bought on its own, with the royalty's output
+      if (items.some((x) => x.listing?.royalty)) return notPaid('A listing with a royalty is bought on its own.');
       if (new Set(os.map((o) => o.assetId)).size !== 1) return notPaid('A combined purchase is for one token.');
       if (new Set(os.map((o) => o.offerId)).size !== os.length) return notPaid('The same listing twice.');
       // one of them bought before from this wallet: one by one, which finds that purchase
