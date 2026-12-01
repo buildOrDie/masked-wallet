@@ -49,10 +49,14 @@ const sellable = (r, asset) => Math.max(Number(r.bal(asset).spendable) || 0, Num
 const STALE_RGB = /none of its inputs is an RGB output|isn't a settled RGB output|that output can't be listed|unsafe ?history|still settling|already spent by another of your transactions|missing-?inputs|missingorspent|bad-txns-inputs-missingorspent/i;
 /** What the person can do about a failed request, as buttons under the error (no trip to Settings). */
 /**
- * The fee rate for an RGB step: a site can ask for more than the wallet's rate, never less. A site that asked for
- * 0.5 sat/vB left a trade unconfirmed (block servers and miners that keep a 1 sat/vB floor don't take it).
+ * The fee rate for an RGB step: the rate the site asked for (the person picked it there, Slow, Normal, Fast or their
+ * own), at least 1 sat/vB. A site that asked for 0.5 sat/vB left a trade unconfirmed (block servers and miners that
+ * keep a 1 sat/vB floor don't take it). No rate from the site: the wallet's own.
  */
-export function rgbRate(P, r) { return Math.max(Number(P?.feeRate) || 0, Number(r.fee()) || 1); }
+export function rgbRate(P, r) {
+  const asked = Number(P?.feeRate) || 0;
+  return asked > 0 ? Math.max(1, asked) : Math.max(1, Number(r.fee()) || 1);
+}
 
 export const CONFLICT_RGB = /also open in another copy of MASKED|newer RGB cloud backup was saved/i;
 
@@ -359,9 +363,15 @@ export class ApprovalController {
         if (!r.service.canPresign) throw new Error('This MASKED version can\'t do Instant listings yet. Update MASKED.');
         const rate = rgbRate(P, r);
         // usual sizes (one coin of yours, taproot); the wallet works out the exact fee from the real coins
-        const vb = m === 'rgbInstantBuy' ? instantBuyVbytes(1, true) : instantMoveVbytes(1);
+        // a launchpad claim (the buyer mints): the launchpad's coin comes in too, and out go its coin back and one
+        // output per NFT, as the mint builds it, so the fee shown is the fee paid
+        const mint = m === 'rgbInstantBuy' && P.listing?.mint ? P.listing.mint : null;
+        const nMint = mint ? Math.max(1, Array.isArray(mint.nfts) ? mint.nfts.length : 1) : 0;
+        const vb = mint ? txVbytes([P2TR_SCRIPT, mint.coin?.script || P2TR_SCRIPT], [OPRET_SCRIPT, mint.payout?.script || P2TR_SCRIPT, mint.back?.script || P2TR_SCRIPT, ...Array(nMint).fill(P2TR_SCRIPT), P2TR_SCRIPT])
+          : m === 'rgbInstantBuy' ? instantBuyVbytes(1, true) : instantMoveVbytes(1);
         const fee = Math.ceil(rate * vb);
-        if (m === 'rgbInstantBuy') return { ...base, fee, rate, vb, seal: INSTANT_SEAL_SATS, topUp: topUpFor(r, base.price + fee + INSTANT_SEAL_SATS) };
+        const seal = mint ? (Number(mint.sealSats) || INSTANT_SEAL_SATS) * nMint : INSTANT_SEAL_SATS;
+        if (m === 'rgbInstantBuy') return { ...base, fee, rate, vb, seal, topUp: topUpFor(r, base.price + fee + seal) };
         if (m === 'rgbInstantList') {
           if (!asset) throw new Error('You don\'t hold this token in RGB.');
           // asked again for a listing whose tokens are moving (Finish listing): no new transaction, just the signing

@@ -115,6 +115,8 @@ test('a failed RGB request offers what to do next, right under the error', async
   const { rgbRate } = await import('../src/dapp/ApprovalController.mjs');
   assert.equal(rgbRate({ feeRate: 0.5 }, { fee: () => '1' }), 1);
   assert.equal(rgbRate({ feeRate: 3 }, { fee: () => '1' }), 3);
+  assert.equal(rgbRate({ feeRate: 1 }, { fee: () => '2' }), 1, 'the site\'s pick, even below the wallet\'s own rate (2.32.16)');
+  assert.equal(rgbRate({ feeRate: 1.3 }, { fee: () => '4' }), 1.3);
   assert.equal(rgbRate({}, { fee: () => '2' }), 2);
   const { RGB_CONFLICT_MSG } = await import('../src/rgb/WalletRgb.mjs');
   assert.deepEqual(fixesFor('rgbInstantBuy', RGB_CONFLICT_MSG).map((x) => x.id), ['cloudLoad']);
