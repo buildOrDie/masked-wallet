@@ -114,6 +114,9 @@
       mintBatchMax: 10,
       /** a launchpad claim's NFTs can carry their picture inside their contract (RGB21 preview, 2.32.14) */
       mintEmbed: true,
+      // 2.32.16: a mint's fee is the rate the site picked (at least 1 sat/vB), sized as the mint is built. The launchpad
+      // asks for this version to mint, so what it shows is what MASKED charges
+      mintFee: true,
       /** buyer, several at once: { items: [{ offerId, offer, listing }], network, feeRate? } → { results: [{ offerId, txid } | { offerId, error }] }. One approval, cheapest first; from 2.30 up to 10 in one transaction (they share its txid) */
       buyInstantMany: (o = {}) => request('rgbInstantBuyMany', o),
       /** seller: { offerId, offer, feeRate? } → { stage, txid } (moves the signed output: an on-chain transaction) */

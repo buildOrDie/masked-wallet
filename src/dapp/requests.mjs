@@ -228,7 +228,7 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
       case 'getChain': return chainInfo(net);
       // what this MASKED can do, for a site that can't read the extension's provider (the phone app's Market tab): the same
       // flags the extension's window.masked.rgb carries (mint several NFTs in one claim, 2.32.2; with the picture inside, 2.32.15)
-      case 'getCapabilities': return { rgb: { mintBatchMax: 10, mintEmbed: true } };
+      case 'getCapabilities': return { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true } };
       case 'getAccounts': return connected ? [pub.address] : [];
       case 'requestAccounts': {
         if (connected) return [pub.address];
