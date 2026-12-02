@@ -11,7 +11,7 @@
 # co-signed claims (the seller signs last: cosignedListingInfo, checkCosignedPartial, psbtExtractHexCosigned,
 # cosignPresigned, presignedStripSeller; coloredAddress), and NFTs minted by their claimer (udaGenesisFor,
 # checkUdaGenesis, adoptUdaGenesis), and an asset's history read from a consignment for NFT provenance
-# (consignmentHistory), and NFTs that carry their picture inside their contract (RGB21 preview: issueAssetUda and
+# (consignmentHistory), NFTs read back out of an RGB backup (udaGenesesInBackup: a lost NFT recovered), and NFTs that carry their picture inside their contract (RGB21 preview: issueAssetUda and
 # udaGenesisFor with `embed`, udaPreview). Output: vendor/rgb-lib-wasm/, which `npm run build` uses instead of the npm package.
 #
 # Needs: git, Rust (rustup) with the wasm32 target, wasm-pack 0.14, and a C compiler that targets WebAssembly
@@ -49,7 +49,7 @@ cp "$work/bindings/wasm/pkg/"rgb_lib_wasm_bindings* "$out/"
 # the bindings import small JS helpers from snippets/ (beta.4: a no-store fetch)
 [[ -d "$work/bindings/wasm/pkg/snippets" ]] && cp -R "$work/bindings/wasm/pkg/snippets" "$out/"
 node -e "require('fs').writeFileSync('$out/package.json', JSON.stringify({name:'@utexo/rgb-lib-wasm',version:'1.0.0-beta.4+masked',type:'module',main:'rgb_lib_wasm_bindings.js',types:'rgb_lib_wasm_bindings.d.ts'},null,2))"
-for f in udaGenesisFor adoptUdaGenesis checkUdaGenesis cosignedListingInfo checkCosignedPartial psbtExtractHexCosigned cosignPresigned presignedStripSeller coloredAddress issueAssetUda mediaFile mediaDigests addMediaFile newSwapPsbt presignSale setSwapLots outputLocks releaseUnbroadcast colorP2pSwap publishP2pSwap p2pCommit setSwapHolds heldSwap releaseSwapHold p2pCompletePsbt p2pPsbtHash presignedCombinedBuy checkPresignedCombinedFinal migrateLegacyWallet setPresignedReceives setOwnUnconfirmed setSwapChangeVout spareUtxos emptyUtxos freeSpareUtxosBegin unpaidWitnessReceives ownMovesChain learnOwnOutputs setLightSync; do
+for f in udaGenesisFor adoptUdaGenesis checkUdaGenesis udaGenesesInBackup cosignedListingInfo checkCosignedPartial psbtExtractHexCosigned cosignPresigned presignedStripSeller coloredAddress issueAssetUda mediaFile mediaDigests addMediaFile newSwapPsbt presignSale setSwapLots outputLocks releaseUnbroadcast colorP2pSwap publishP2pSwap p2pCommit setSwapHolds heldSwap releaseSwapHold p2pCompletePsbt p2pPsbtHash presignedCombinedBuy checkPresignedCombinedFinal migrateLegacyWallet setPresignedReceives setOwnUnconfirmed setSwapChangeVout spareUtxos emptyUtxos freeSpareUtxosBegin unpaidWitnessReceives ownMovesChain learnOwnOutputs setLightSync; do
   grep -q "$f" "$out/rgb_lib_wasm_bindings.d.ts" || { echo "The built engine has no $f. Stop."; exit 1; }
 done
 shasum -a 256 "$out/rgb_lib_wasm_bindings_bg.wasm"

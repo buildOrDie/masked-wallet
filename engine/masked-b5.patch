@@ -11,7 +11,7 @@ index 884d686..e2896b5 100644
  rgb-strict-encoding = { version = "=1.0.5", default-features = false, features = [
      "bitcoin",
 diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
-index 51b6efd..96a16a9 100644
+index 51b6efd..0e55553 100644
 --- a/bindings/wasm/src/lib.rs
 +++ b/bindings/wasm/src/lib.rs
 @@ -77,6 +77,27 @@ pub fn init() {
@@ -42,7 +42,7 @@ index 51b6efd..96a16a9 100644
  #[wasm_bindgen(js_name = "generateKeys")]
  pub fn generate_keys(network: &str) -> Result<JsValue, JsValue> {
      let bitcoin_network = network
-@@ -179,6 +200,180 @@ impl WasmWallet {
+@@ -179,6 +200,199 @@ impl WasmWallet {
          to_js(&asset)
      }
  
@@ -141,6 +141,25 @@ index 51b6efd..96a16a9 100644
 +            .map_err(|e| JsValue::from_str(&e.to_string()))
 +    }
 +
++    /// MASKED: the NFTs an RGB backup holds (made by `backup`), read without opening it:
++    /// `{ nfts: [{ assetId, name, txid, vout, consignment (hex) }], media: [[digest, base64]] }`. Each
++    /// `consignment` is a contract `adoptUdaGenesis` takes in (a lost NFT back, once its output is known).
++    #[wasm_bindgen(js_name = "udaGenesesInBackup")]
++    pub fn uda_geneses_in_backup(backup: Vec<u8>, password: &str) -> Result<JsValue, JsValue> {
++        #[derive(serde::Serialize)]
++        #[serde(rename_all = "camelCase")]
++        struct Nft { asset_id: String, name: String, txid: String, vout: u32, consignment: String }
++        #[derive(serde::Serialize)]
++        struct Found { nfts: Vec<Nft>, media: Vec<(String, String)> }
++        let (nfts, media) = rgb_lib_wasm::wallet::rust_only::uda_geneses_in_backup(&backup, password)
++            .map_err(|e| JsValue::from_str(&e.to_string()))?;
++        let nfts = nfts
++            .into_iter()
++            .map(|n| Nft { asset_id: n.asset_id, name: n.name, txid: n.txid, vout: n.vout, consignment: hex::encode(n.consignment) })
++            .collect();
++        serde_wasm_bindgen::to_value(&Found { nfts, media }).map_err(|e| JsValue::from_str(&e.to_string()))
++    }
++
 +    #[wasm_bindgen(js_name = "issueAssetUda")]
 +    #[allow(clippy::too_many_arguments)]
 +    pub fn issue_asset_uda(
@@ -223,7 +242,7 @@ index 51b6efd..96a16a9 100644
      /// Issue a new IFA (Inflatable Fungible Asset).
      ///
      /// `amounts_js` is a JS array of u64 values.
-@@ -467,6 +662,15 @@ impl WasmWallet {
+@@ -467,6 +681,15 @@ impl WasmWallet {
      }
  
      /// Return a new Bitcoin address from the vanilla wallet.
@@ -239,7 +258,7 @@ index 51b6efd..96a16a9 100644
      #[wasm_bindgen(js_name = "getAddress")]
      pub fn get_address(&self) -> Result<String, JsValue> {
          self.inner
-@@ -635,6 +839,422 @@ impl WasmWallet {
+@@ -635,6 +858,422 @@ impl WasmWallet {
          to_js(&result)
      }
  
@@ -662,7 +681,7 @@ index 51b6efd..96a16a9 100644
      /// Send RGB assets (end): broadcast a signed PSBT. Returns an OperationResult JS object.
      #[wasm_bindgen(js_name = "sendEnd")]
      pub async fn send_end(
-@@ -763,6 +1383,56 @@ impl WasmWallet {
+@@ -763,6 +1402,56 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -719,7 +738,7 @@ index 51b6efd..96a16a9 100644
      /// Drain all wallet funds (end): broadcast a signed PSBT. Returns the txid string.
      #[wasm_bindgen(js_name = "drainToEnd")]
      pub async fn drain_to_end(
-@@ -1074,6 +1744,22 @@ impl WasmWallet {
+@@ -1074,6 +1763,22 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -742,7 +761,7 @@ index 51b6efd..96a16a9 100644
      /// Check if the wallet needs a backup. Returns true if modified since last backup.
      #[wasm_bindgen(js_name = "backupInfo")]
      pub fn backup_info(&self) -> Result<bool, JsValue> {
-@@ -1217,7 +1903,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
+@@ -1217,7 +1922,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
  /// Works before the witness transaction is broadcast. Takes the raw consignment
  /// bytes (strict-encoded, not base64), the witness transaction ID, and the Bitcoin network.
  ///
@@ -752,7 +771,7 @@ index 51b6efd..96a16a9 100644
  #[wasm_bindgen(js_name = "validateConsignmentOffchain")]
  pub fn validate_consignment_offchain(
      consignment_bytes: &[u8],
-@@ -1235,3 +1922,52 @@ pub fn validate_consignment_offchain(
+@@ -1235,3 +1941,52 @@ pub fn validate_consignment_offchain(
      .map_err(|e| JsValue::from_str(&e.to_string()))?;
      to_js(&result)
  }
@@ -2802,7 +2821,7 @@ index a3a9f46..5011665 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..1cd9053 100644
+index ca96b4a..a509897 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -3990,7 +4009,7 @@ index ca96b4a..1cd9053 100644
          }
      }
  
-@@ -10024,6 +10637,314 @@ mod send_end_tests {
+@@ -10024,6 +10637,351 @@ mod send_end_tests {
          assert!(kept.signed_psbt.is_none());
      }
  
@@ -4084,6 +4103,43 @@ index ca96b4a..1cd9053 100644
 +        // once
 +        assert_eq!(wallet.adopt_uda_genesis(genesis, vec![]).unwrap().asset_id, asset_id);
 +        assert_eq!(wallet.list_assets(vec![AssetSchema::Uda]).unwrap().uda.unwrap().len(), 1);
++    }
++
++    /// MASKED: NFTs a wallet lost (another copy loaded over it) come back from a backup that has them:
++    /// their contracts are read out of the backup without opening it, and taken in again.
++    #[test]
++    fn uda_recovered_from_a_backup() {
++        use crate::wallet::rust_only::uda_geneses_in_backup;
++        let (mut wallet, _) = setup();
++        wallet.wallet_data.supported_schemas = vec![AssetSchema::Nia, AssetSchema::Uda];
++        let picture = vec![0x89, b'P', b'N', b'G', 4, 2];
++        let txid = "da".repeat(32);
++        let mut ids = vec![];
++        for (k, vout) in [(1, 3u32), (2, 4u32)] {
++            let (id, genesis) = wallet
++                .uda_genesis_for(s!("WIZ"), format!("SecretWiz #{k}"), None, 0, Some((picture.clone(), s!("image/png"))), vec![], txid.clone(), vout)
++                .unwrap();
++            seed_txo(&wallet, &txid, vout);
++            wallet.adopt_uda_genesis(genesis, vec![picture.clone()]).unwrap();
++            ids.push((id, vout));
++        }
++        let backup = wallet.backup("password").unwrap();
++        assert!(uda_geneses_in_backup(&backup, "wrong").is_err(), "wrong password");
++        let (found, media) = uda_geneses_in_backup(&backup, "password").unwrap();
++        assert_eq!(found.len(), 2);
++        for (id, vout) in &ids {
++            let f = found.iter().find(|f| &f.asset_id == id).unwrap();
++            assert_eq!((f.txid.as_str(), f.vout), (txid.as_str(), *vout));
++        }
++        assert!(media.iter().any(|(d, _)| d == &hex::encode(sha256_digest(&picture))), "the picture travels with them");
++        // a copy of the wallet that never had them takes them in again
++        let (mut other, _) = setup();
++        other.wallet_data.supported_schemas = vec![AssetSchema::Nia, AssetSchema::Uda];
++        for f in &found {
++            seed_txo(&other, &f.txid, f.vout);
++            assert_eq!(other.adopt_uda_genesis(f.consignment.clone(), vec![picture.clone()]).unwrap().asset_id, f.asset_id);
++        }
++        assert_eq!(other.list_assets(vec![AssetSchema::Uda]).unwrap().uda.unwrap().len(), 2);
 +    }
 +
 +    /// An NFT that carries its picture inside its contract (RGB21 `preview`): minted by its claimer
@@ -4305,7 +4361,7 @@ index ca96b4a..1cd9053 100644
      #[test]
      fn update_or_save_transfers_updates_outgoing_batch() {
          let (wallet, _) = setup();
-@@ -10051,6 +10972,7 @@ mod send_end_tests {
+@@ -10051,6 +11009,7 @@ mod send_end_tests {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  None,
@@ -4313,7 +4369,7 @@ index ca96b4a..1cd9053 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -12074,3 +12996,1458 @@ mod bfa_tests {
+@@ -12074,3 +13033,1458 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }
@@ -5773,7 +5829,7 @@ index ca96b4a..1cd9053 100644
 +    }
 +}
 diff --git a/src/wallet/rust_only.rs b/src/wallet/rust_only.rs
-index 4e07a9c..4e9bc87 100644
+index 4e07a9c..17b2c0d 100644
 --- a/src/wallet/rust_only.rs
 +++ b/src/wallet/rust_only.rs
 @@ -3,6 +3,7 @@
@@ -6074,7 +6130,7 @@ index 4e07a9c..4e9bc87 100644
          };
          let json = serde_json::to_string(&result_invalid).unwrap();
          let deserialized: ValidateConsignmentResult = serde_json::from_str(&json).unwrap();
-@@ -719,3 +912,1261 @@ mod tests {
+@@ -719,3 +912,1319 @@ mod tests {
          assert_eq!(IndexerProtocol::Esplora.to_string(), "Esplora");
      }
  }
@@ -7335,4 +7391,62 @@ index 4e07a9c..4e9bc87 100644
 +        // not a consignment
 +        assert!(complete_presigned_consignment(&[1, 2, 3], &"ab".repeat(32), "00").is_err());
 +    }
++}
++
++/// MASKED: an NFT (UDA) found in an RGB backup: its contract (genesis only, as
++/// [`Wallet::adopt_uda_genesis`] takes it) and the output it was minted onto.
++#[derive(Debug, Clone)]
++pub struct BackupUda {
++    /// The NFT's asset ID
++    pub asset_id: String,
++    /// Its name, as the backup's wallet knew it
++    pub name: String,
++    /// The transaction and output its contract gives it to
++    pub txid: String,
++    /// See `txid`
++    pub vout: u32,
++    /// The contract (genesis) consignment
++    pub consignment: Vec<u8>,
++}
++
++/// MASKED: the NFTs an RGB backup holds, each with its contract, and the backup's media files
++/// (digest, base64). An NFT minted by its claimer carries a random seal secret in its contract, so
++/// a wallet that lost it (another copy of the wallet loaded over it) can only get it back from a
++/// backup or a state that still has it: this reads one without opening it as a wallet. Only NFTs
++/// whose contract gives them to one output are returned (each a newly minted NFT's genesis).
++pub fn uda_geneses_in_backup(
++    backup_bytes: &[u8],
++    password: &str,
++) -> Result<(Vec<BackupUda>, Vec<(String, String)>), Error> {
++    use crate::wallet::backup::{decode_backup, decrypt_payload};
++    use crate::wallet::offline::uda_genesis_seal;
++    let (pub_data, ciphertext) = decode_backup(backup_bytes)?;
++    let json = decrypt_payload(ciphertext, password, &pub_data)?;
++    let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| Error::InvalidBackup)?;
++    let Some(store) = v.get("rgb_store").and_then(|s| s.as_str()) else {
++        return Err(Error::Internal { details: s!("an RGB backup from before the engine upgrade: it has no NFTs of this kind") });
++    };
++    let stock = crate::wallet::idb_store::deserialize_stock(store).map_err(|details| Error::Internal { details })?;
++    let mut out = vec![];
++    for a in v.pointer("/db/assets").and_then(|x| x.as_array()).into_iter().flatten() {
++        if a.get("schema").and_then(|s| s.as_str()) != Some("Uda") {
++            continue;
++        }
++        let Some(id) = a.get("id").and_then(|s| s.as_str()) else { continue };
++        let Ok(contract_id) = ContractId::from_str(id) else { continue };
++        let Ok(contract) = stock.export_contract(contract_id) else { continue };
++        let Ok((txid, vout)) = uda_genesis_seal(contract.genesis()) else { continue };
++        let mut bytes = vec![];
++        if contract.save(&mut bytes).is_err() {
++            continue;
++        }
++        let name = a.get("name").and_then(|s| s.as_str()).unwrap_or_default().to_string();
++        out.push(BackupUda { asset_id: id.to_string(), name, txid, vout, consignment: bytes });
++    }
++    let media = v
++        .get("media_files")
++        .and_then(|m| m.as_object())
++        .map(|m| m.iter().filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string()))).collect())
++        .unwrap_or_default();
++    Ok((out, media))
 +}

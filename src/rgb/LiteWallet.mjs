@@ -2948,6 +2948,48 @@ export class LiteWallet {
     }
   }
 
+  /** Can this RGB engine read NFTs out of a backup (2.32.19)? */
+  get canRecoverNfts() { return typeof this.lib.WasmWallet?.udaGenesesInBackup === 'function' && typeof this.wallet?.adoptUdaGenesis === 'function'; }
+  /**
+   * NFTs an RGB backup (bytes, encrypted with `password`) has and this wallet doesn't: each taken in again, when its
+   * output is this wallet's. A claimer-minted NFT's contract holds a random seal secret, so a wallet that lost it
+   * (another copy of the wallet loaded over it) gets it back only from a backup or state that still has it.
+   * Returns { found, added: [{ assetId, name }], waiting: [{ assetId, name }], broken: [{ assetId, name, error }] }
+   * (waiting: its output isn't known to this wallet: another wallet's NFT, or not synced yet). Nothing is sent, and NFTs this wallet has are left alone.
+   */
+  async recoverUdaFrom(bytes, password) {
+    if (!this.canRecoverNfts) throw new Error('This RGB engine can\'t recover NFTs: update MASKED.');
+    const r = this.lib.WasmWallet.udaGenesesInBackup(bytes, password);
+    const nfts = Array.isArray(r?.nfts) ? r.nfts : [];
+    const have = new Set();
+    try { for (const x of plain(this.wallet.listAssets([]) || {})?.uda || []) if (x?.assetId) have.add(String(x.assetId)); } catch { /* none */ }
+    const missing = nfts.filter((n) => n?.assetId && !have.has(String(n.assetId)));
+    const out = { found: nfts.length, added: [], waiting: [], broken: [] };
+    if (!missing.length) return out;
+    const media = (Array.isArray(r.media) ? r.media : []).map(([, b]) => { try { return unb64(String(b)); } catch { return null; } }).filter(Boolean);
+    const adopt = (n) => this.wallet.adoptUdaGenesis(hex.decode(String(n.consignment)), media);
+    const notYet = (e) => /isn't in this wallet yet/.test(String(e?.message || e));
+    try { await this.syncWallet(); } catch { /* the adoption says if an output isn't known yet */ }
+    let left = [];
+    // one NFT that can't be taken in (its contract unreadable) doesn't stop the others
+    const broke = (n, e) => out.broken.push({ assetId: String(n.assetId), name: String(n.name || ''), error: String(e?.message || e).slice(0, 160) });
+    for (const n of missing) {
+      try { adopt(n); out.added.push({ assetId: String(n.assetId), name: String(n.name || '') }); }
+      catch (e) { if (notYet(e)) left.push(n); else broke(n, e); }
+    }
+    // an output this wallet's state never saw (the other copy minted it): a full scan finds it, then once more
+    if (left.length) {
+      try { await this.syncWallet({ full: true }); } catch { /* below */ }
+      const again = left; left = [];
+      for (const n of again) {
+        try { adopt(n); out.added.push({ assetId: String(n.assetId), name: String(n.name || '') }); }
+        catch (e) { if (notYet(e)) left.push(n); else broke(n, e); }
+      }
+    }
+    out.waiting = left.map((n) => ({ assetId: String(n.assetId), name: String(n.name || '') }));
+    if (out.added.length) await this.save();
+    return out;
+  }
   async createBackup({ password }) { this.lastBackupBytes = this.wallet.backup(password); }
   getLastBackupBytes() { return this.lastBackupBytes; }
   /**

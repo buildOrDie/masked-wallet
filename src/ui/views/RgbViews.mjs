@@ -590,6 +590,7 @@ export class RgbSettings {
         <p class="muted small">${r.fileAt ? `Last file: ${ago(r.fileAt)}. ` : 'No backup file saved from this browser yet. '}${r.cloudOn ? (r.cloud.error || r.service?.backupRequired ? 'Changes since the last cloud backup are not saved anywhere yet.' : 'The cloud backup has every change.') : r.service?.backupRequired ? 'Changed since your last RGB backup.' : 'Backup up to date.'} Restoring needs this same MASKED wallet.</p>
         ${RgbSettings.outputs(r, app)}
         ${RgbSettings.repair(r)}
+        ${RgbSettings.recover(r)}
         ${RgbSettings.instant(r)}
         <button class="btn ghost wide" data-rgb="off" ${r.busy ? 'disabled' : ''}>Turn off RGB for now</button>
         ${r.isMain ? `<button class="btn ghost wide" data-rgb="betaOff" ${r.busy ? 'disabled' : ''}>Switch off RGB beta</button>` : ''}` : `
@@ -675,6 +676,19 @@ export class RgbSettings {
       <p class="muted small">Load one only if this browser's RGB is wrong, for example after another copy of this wallet saved over it. Newest first.</p>
       <div class="cloud-list">${list.map((v) => `<button class="btn ghost wide" data-rgb="cloudLoadVersion" data-rgb-arg="${Number(v.version)}" ${r.busy || Number(v.version) === r.cloudVersion ? 'disabled' : ''}>#${Number(v.version)} · ${esc(when(v.at))}${Number(v.version) === r.cloudVersion ? ' · this browser' : ''}</button>`).join('')}</div>
       <button class="btn ghost wide" data-rgb="cloudVersionsClose">Close</button></div>${undoBox}`;
+  }
+  /** Recover missing NFTs: NFTs a load or another copy of the wallet took out, added back from backups that have them. */
+  static recover(r) {
+    if (!r.service?.recoverNfts || !r.service?.wallet?.canRecoverNfts) return '';
+    const x = r.recovered;
+    const names = (l) => l.map((a) => esc(a.name || short(a.assetId, 8))).join(', ');
+    const result = !x ? '' : x.added.length
+      ? `<p class="info small">Recovered ${x.added.length} NFT${x.added.length > 1 ? 's' : ''}: ${names(x.added)}.</p>`
+      : `<p class="muted small">No missing NFTs in the ${x.read} backup${x.read === 1 ? '' : 's'} looked through.${x.failed ? ` ${x.failed} couldn't be read.` : ''}</p>`;
+    const wait = x?.waiting?.length ? `<p class="muted small">${x.waiting.length} more (${names(x.waiting)}) are on outputs this wallet doesn't see: another wallet's, or not synced yet. Try again after a refresh.</p>` : '';
+    return `<div class="cloud-box"><b>Missing NFTs?</b>
+      <p class="muted small">If NFTs you minted or bought are gone after a load, or after using this wallet in two places, MASKED looks through your cloud backups and this browser's earlier states and adds back any it finds. Nothing is replaced or sent.</p>
+      <button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}</div>`;
   }
   /** Check against the chain: outputs this wallet counts that another copy of it already spent. */
   static repair(r) {

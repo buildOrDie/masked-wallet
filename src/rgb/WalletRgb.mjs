@@ -12,6 +12,8 @@ export const RGB_CONFLICT_MSG = 'This wallet\'s RGB is also open in another copy
 const RGB_FEE = '1';
 /** Below this much test BTC (sats), Home suggests adding some: enough for a few RGB transactions. */
 export const RGB_LOW_BTC = 3000;
+/** Cloud backup versions looked through when recovering NFTs (newest first; the backup server keeps up to about 130). */
+export const RECOVER_MAX_VERSIONS = 80;
 /** What "Add test BTC" sends from the Public balance. */
 export const RGB_FUND_BTC = '0.0003';
 /** Signet: below this much test BTC (sats) in RGB, MASKED tops it up from Public by itself (RGB_FUND_SATS). */
@@ -910,6 +912,20 @@ export class WalletRgb {
   async resume() { this.ensure(); }
   async forget() { /* nothing kept outside the vault any more */ }
 
+  /**
+   * After a load replaced this browser's RGB: NFTs only the replaced state had (minted or bought in this copy) are
+   * added back, so a load never takes NFTs away. Quiet: a failure leaves the load as it was. Returns a note for the toast.
+   */
+  async keepReplacedNfts() {
+    try {
+      const replaced = this.service?.beforeLoad?.(0);
+      if (!replaced || !this.service?.wallet?.canRecoverNfts) return '';
+      const r = await this.service.recoverNfts([replaced]);
+      if (!r.added.length) return '';
+      if (this.cloudOn) await this.cloudSave().catch(() => false);
+      return `. Kept ${r.added.length} NFT${r.added.length > 1 ? 's' : ''} only this browser had: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}`;
+    } catch (e) { console.warn('[MASKED] NFTs of the replaced RGB not kept', e); return ''; }
+  }
   /** Run an RGB step: one at a time, errors shown as a message and a toast. */
   /**
    * Run an RGB step. A quiet one (opening, the minute refresh, a report) runs underneath: the wallet stays usable
@@ -1371,7 +1387,8 @@ export class WalletRgb {
         await this.open(await this.walletKey(), found.backup, { replace: true });
         this.cloudMark(found.version); this.service.backupSaved();
         this.cloud = { ...this.cloud, error: '', conflict: 0 };
-        app.toast('Loaded the newer RGB backup: this browser is up to date');
+        const kept = await this.keepReplacedNfts();
+        app.toast(`Loaded the newer RGB backup: this browser is up to date${kept}`);
       });
       // Settings → RGB → Check against the chain: first look, then (a second tap) mark the spent outputs as spent
       // Settings → RGB → cloud backup → Earlier backups: the versions the server keeps, and loading one of them
@@ -1411,9 +1428,34 @@ export class WalletRgb {
         this.cloudMark(Number(body.version)); this.service.backupSaved();
         this.cloud = { ...this.cloud, error: '', conflict: 0 };
         this.cloudVersions = null;
+        const kept = await this.keepReplacedNfts();
         // and it becomes the latest, so other copies load it and this copy's next save isn't refused
         await this.cloudSave({ replace: true }).catch(() => false);
+        if (kept) app.toast(kept.replace(/^\. /, ''), 5000);
         app.toast(`Loaded the RGB backup from ${new Date(Number(body.at || 0) || Date.now()).toLocaleString()}`);
+      });
+      // Settings → RGB → Recover missing NFTs: every backup this wallet can read (its cloud versions, the states kept
+      // before loads) is looked through, and NFTs this wallet lost are added back. Nothing is replaced or sent
+      case 'recoverNfts': return this.run(async () => {
+        if (!this.service?.recoverNfts) throw new Error('Open RGB first.');
+        const sources = [];
+        for (let i = 0; i < (this.service.beforeLoads?.() || []).length; i++) sources.push(() => this.service.beforeLoad(i));
+        if (this.cloudOn) {
+          let keys = null, list = [];
+          try { keys = await this.cloudKeysNow(); list = await this.cloudApi.list(keys.id); } catch (e) {
+            throw new Error(`Couldn't reach your cloud backups (${e?.message || e}). Check your connection (a VPN may help), then try again.`);
+          }
+          const versions = [...list].sort((x, y) => Number(y.version) - Number(x.version)).slice(0, RECOVER_MAX_VERSIONS);
+          for (const v of versions) sources.push(async () => { const body = await this.cloudApi.get(keys.id, v.version); return body ? openCloud(keys, body, 0) : null; });
+        }
+        if (!sources.length) throw new Error('No backups to look through: cloud backup is off and this browser kept no earlier states.');
+        this.recovered = null;
+        const r = await this.service.recoverNfts(sources, (i, n) => { this.message = `Looking through backup ${i} of ${n}…`; app.render(); });
+        this.message = '';
+        this.recovered = { ...r, at: Date.now() };
+        if (r.added.length && this.cloudOn) await this.cloudSave().catch(() => false); // the latest backup has them too
+        await this.refresh();
+        app.toast(r.added.length ? `Recovered ${r.added.length} NFT${r.added.length > 1 ? 's' : ''}: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}` : `No missing NFTs found in ${r.read} backup${r.read === 1 ? '' : 's'}.`, 6000);
       });
       case 'repairCheck': return this.run(async () => {
         const gone = await this.service.repairFromChain({ fix: false });

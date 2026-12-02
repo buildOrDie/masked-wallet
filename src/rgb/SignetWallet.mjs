@@ -151,6 +151,33 @@ export class SignetWallet {
     try { this.storage.setItem(this.beforeLoadsKey, JSON.stringify(list.slice(0, n))); } catch { this.storage.removeItem(this.beforeLoadsKey); }
     return true;
   }
+  /**
+   * NFTs this wallet lost, taken back from backups that still have them (cloud versions, states kept before loads):
+   * `sources` are encrypted backups as `open` takes them (or functions giving one). Each is read, never loaded:
+   * this wallet's state stays, and only NFTs it doesn't have and whose output is its own are added.
+   * @param {Array<any>} sources @param {(i: number, n: number) => void} [onStep]
+   * @returns {Promise<{ added: { assetId: string, name: string }[], waiting: { assetId: string, name: string }[], read: number, failed: number }>}
+   */
+  async recoverNfts(sources, onStep = () => {}) {
+    const net = this.profile.id, added = new Map(), waiting = new Map();
+    let read = 0, failed = 0;
+    for (let i = 0; i < sources.length; i++) {
+      onStep(i + 1, sources.length);
+      let bytes;
+      try {
+        const env = typeof sources[i] === 'function' ? await sources[i]() : sources[i];
+        if (!env) continue;
+        const payload = await decryptRgb(env, this.password, net);
+        if (typeof payload.rgbBackup !== 'string') continue;
+        bytes = unb64(payload.rgbBackup);
+      } catch { failed++; continue; }
+      read++;
+      const r = await this.mutate((w) => w.recoverUdaFrom(bytes, this.password));
+      for (const a of r.added) { added.set(a.assetId, a); waiting.delete(a.assetId); }
+      for (const a of r.waiting) if (!added.has(a.assetId)) waiting.set(a.assetId, a);
+    }
+    return { added: [...added.values()], waiting: [...waiting.values()], read, failed };
+  }
   /** The kept states: [{ at }] newest first; `beforeLoad(i)` is one of them as a backup to load. */
   beforeLoads() { return this.readBeforeLoads().map((x) => ({ at: x.at })); }
   beforeLoad(i) { return this.readBeforeLoads()[Number(i)]?.backup || null; }
