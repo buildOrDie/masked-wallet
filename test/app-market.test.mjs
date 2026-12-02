@@ -96,3 +96,11 @@ test('private trading stays limited to maskedwallet.com', async () => {
   assert.equal((await ask('getTradeAccount')).msg.error.code, 4200);
   assert.equal(m.pending.size, 0);
 });
+
+test('the Market tab opens Mainnet\'s market on Mainnet, Signet\'s on Signet, none on Testnet', () => {
+  const m = new AppMarket(fakeApp());
+  assert.equal(m.url('main', 'rgb'), 'https://maskedwallet.com/rgb?app=masked');
+  assert.equal(m.url('signet', 'launch'), 'https://signet.maskedwallet.com/launch?app=masked');
+  assert.equal(m.url('testnet', 'rgb'), '');
+  assert.ok(APP_SITES.has('https://maskedwallet.com'));
+});

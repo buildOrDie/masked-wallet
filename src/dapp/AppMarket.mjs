@@ -5,8 +5,8 @@
 import { makeHandler, err } from './requests.mjs';
 import { tr } from '../i18n/translate.mjs';
 
-/** Where the Market tab opens, by network. Mainnet has no market yet: add main: 'https://maskedwallet.com' when it opens. */
-export const MARKET_SITES = { signet: 'https://signet.maskedwallet.com' };
+/** Where the Market tab opens, by network: Signet's test market, and Mainnet's (RGB market and Launchpad). */
+export const MARKET_SITES = { signet: 'https://signet.maskedwallet.com', main: 'https://maskedwallet.com' };
 /** The sites the app answers (the extension answers any site the person connects; the app frame only shows these). */
 export const APP_SITES = new Set(['https://maskedwallet.com', 'https://www.maskedwallet.com', 'https://signet.maskedwallet.com']);
 export const MARKET_PAGES = [['rgb', 'Market'], ['launch', 'Launchpad']];
@@ -181,7 +181,7 @@ export class AppMarket {
     this.box.style.top = `${Math.round(top?.getBoundingClientRect().bottom || 0)}px`;
     this.box.style.bottom = `${nav?.offsetHeight || 64}px`;
     for (const b of this.box.querySelectorAll('[data-market-page]')) b.setAttribute('aria-checked', String(/** @type {HTMLElement} */ (b).dataset.marketPage === this.page));
-    // no market on this network (Mainnet, for now): say so instead of an error page
+    // no market on this network (Testnet): say so instead of an error page
     const live = !!this.url();
     /** @type {HTMLElement} */ (this.box.querySelector('.market-soon')).hidden = live;
     /** @type {HTMLElement} */ (this.box.querySelector('.market-bar')).hidden = !live;
