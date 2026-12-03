@@ -1,6 +1,7 @@
 import { RGB_BETA_KEY, RGB_MAINNET, RGB_PROFILE_KEY, fromBase, newAsset, profileOf, toBase } from './config.mjs';
 import { toHex, enc } from '../core/bytes.mjs';
 import { encryptRgb } from './backup.mjs';
+import { Keyring } from '../wallet/Keyring.mjs';
 import { CLOUD_KEY, RgbCloud, cloudKeys, seal, open as openCloud } from './cloud.mjs';
 
 /** Shown when another copy of this wallet saved newer RGB data than this one has. */
@@ -12,6 +13,8 @@ export const RGB_CONFLICT_MSG = 'This wallet\'s RGB is also open in another copy
 const RGB_FEE = '1';
 /** Below this much test BTC (sats), Home suggests adding some: enough for a few RGB transactions. */
 export const RGB_LOW_BTC = 3000;
+/** The launchpads that keep the contracts of the NFTs minted there (escrow 61+), by RGB network. */
+export const LAUNCHPADS = { mainnet: 'https://rgb.maskedwallet.com', public: 'https://rgb-signet.maskedwallet.com' };
 /** Cloud backup versions looked through when recovering NFTs (newest first; the backup server keeps up to about 130). */
 export const RECOVER_MAX_VERSIONS = 80;
 /** What "Add test BTC" sends from the Public balance. */
@@ -912,6 +915,32 @@ export class WalletRgb {
   async resume() { this.ensure(); }
   async forget() { /* nothing kept outside the vault any more */ }
 
+  /** This phrase's Public addresses the launchpad files mints under: its accounts, and the first ten in any case. */
+  myAddresses() {
+    const keys = this.app.account?.keys, net = this.app.state.net;
+    if (!keys?.mnemonic) return [];
+    const idx = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    try { for (const a of this.app.accounts?.list(keys.rootFp) || []) idx.add(Number(a.i)); } catch { /* the first ten */ }
+    const out = [];
+    for (const i of [...idx].sort((a, b) => a - b).slice(0, 30)) {
+      try { const k = i === keys.index ? keys : Keyring.fromMnemonic(keys.mnemonic, keys.passphrase, net, i); const a = k.funding(net)?.address; if (a) out.push(a); } catch { /* skipped */ }
+    }
+    return out;
+  }
+  /** The NFTs the launchpad kept for this phrase's addresses, taken in when this wallet lacks them. Null: no launchpad here. */
+  async recoverFromLaunchpad({ fetchFn = (u, o) => globalThis.fetch(u, o) } = {}) {
+    const base = LAUNCHPADS[this.profile.id];
+    const addrs = this.myAddresses();
+    if (!base || !addrs.length || !this.service?.recoverFromLaunchpad) return null;
+    this.message = 'Asking the launchpad for NFTs minted by this wallet…'; this.app.render?.();
+    const r = await fetchFn(`${base}/api/nft-geneses?${addrs.map((a) => `address=${encodeURIComponent(a)}`).join('&')}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`The launchpad didn't answer (${r.status}).`);
+    const j = await r.json();
+    const nfts = Array.isArray(j?.nfts) ? j.nfts : [];
+    if (!nfts.length) return { found: 0, added: [], waiting: [] };
+    const out = await this.service.recoverFromLaunchpad(nfts);
+    return { found: nfts.length, added: out.added, waiting: out.waiting };
+  }
   /**
    * After a load replaced this browser's RGB: NFTs only the replaced state had (minted or bought in this copy) are
    * added back, so a load never takes NFTs away. Quiet: a failure leaves the load as it was. Returns a note for the toast.
@@ -1439,23 +1468,33 @@ export class WalletRgb {
       case 'recoverNfts': return this.run(async () => {
         if (!this.service?.recoverNfts) throw new Error('Open RGB first.');
         const sources = [];
+        let cloudError = '';
         for (let i = 0; i < (this.service.beforeLoads?.() || []).length; i++) sources.push(() => this.service.beforeLoad(i));
         if (this.cloudOn) {
           let keys = null, list = [];
-          try { keys = await this.cloudKeysNow(); list = await this.cloudApi.list(keys.id); } catch (e) {
-            throw new Error(`Couldn't reach your cloud backups (${e?.message || e}). Check your connection (a VPN may help), then try again.`);
-          }
+          // unreachable cloud: the launchpad is still asked, and the toast says the backups weren't
+          try { keys = await this.cloudKeysNow(); list = await this.cloudApi.list(keys.id); } catch (e) { cloudError = String(e?.message || e); list = []; }
           const versions = [...list].sort((x, y) => Number(y.version) - Number(x.version)).slice(0, RECOVER_MAX_VERSIONS);
           for (const v of versions) sources.push(async () => { const body = await this.cloudApi.get(keys.id, v.version); return body ? openCloud(keys, body, 0) : null; });
         }
-        if (!sources.length) throw new Error('No backups to look through: cloud backup is off and this browser kept no earlier states.');
         this.recovered = null;
-        const r = await this.service.recoverNfts(sources, (i, n) => { this.message = `Looking through backup ${i} of ${n}…`; app.render(); });
+        const r = sources.length
+          ? await this.service.recoverNfts(sources, (i, n) => { this.message = `Looking through backup ${i} of ${n}…`; app.render(); })
+          : { added: [], waiting: [], read: 0, failed: 0 };
+        // then the launchpad: it keeps the contract of every NFT minted there (since escrow 61), for the minting address
+        const lp = await this.recoverFromLaunchpad().catch((e) => { console.warn('[MASKED] launchpad recovery', e); return null; });
+        if (lp) {
+          const have = new Set(r.added.map((a) => a.assetId));
+          for (const a of lp.added) if (!have.has(a.assetId)) r.added.push(a);
+          r.waiting = [...r.waiting.filter((a) => !lp.added.some((x) => x.assetId === a.assetId)), ...lp.waiting.filter((a) => !have.has(a.assetId) && !r.waiting.some((x) => x.assetId === a.assetId))];
+          r.launchpad = lp.found;
+        }
         this.message = '';
         this.recovered = { ...r, at: Date.now() };
         if (r.added.length && this.cloudOn) await this.cloudSave().catch(() => false); // the latest backup has them too
         await this.refresh();
         app.toast(r.added.length ? `Recovered ${r.added.length} NFT${r.added.length > 1 ? 's' : ''}: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}` : `No missing NFTs found in ${r.read} backup${r.read === 1 ? '' : 's'}.`, 6000);
+        if (cloudError && !r.added.length) app.toast(`Couldn't reach your cloud backups (${cloudError}). Check your connection (a VPN may help), then try again.`, 6000);
       });
       case 'repairCheck': return this.run(async () => {
         const gone = await this.service.repairFromChain({ fix: false });

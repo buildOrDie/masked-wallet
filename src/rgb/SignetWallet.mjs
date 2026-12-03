@@ -178,6 +178,8 @@ export class SignetWallet {
     }
     return { added: [...added.values()], waiting: [...waiting.values()], read, failed };
   }
+  /** NFTs whose contracts the launchpad kept for this wallet's addresses: taken in when this wallet lacks them. */
+  recoverFromLaunchpad(nfts) { return this.mutate((w) => w.recoverUdaFromContracts(nfts)); }
   /** The kept states: [{ at }] newest first; `beforeLoad(i)` is one of them as a backup to load. */
   beforeLoads() { return this.readBeforeLoads().map((x) => ({ at: x.at })); }
   beforeLoad(i) { return this.readBeforeLoads()[Number(i)]?.backup || null; }

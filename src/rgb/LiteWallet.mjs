@@ -2961,20 +2961,36 @@ export class LiteWallet {
     if (!this.canRecoverNfts) throw new Error('This RGB engine can\'t recover NFTs: update MASKED.');
     const r = this.lib.WasmWallet.udaGenesesInBackup(bytes, password);
     const nfts = Array.isArray(r?.nfts) ? r.nfts : [];
+    const media = (Array.isArray(r.media) ? r.media : []).map(([, b]) => { try { return unb64(String(b)); } catch { return null; } }).filter(Boolean);
+    return this.adoptMissingUda(nfts.map((n) => ({ assetId: n?.assetId, name: n?.name, contract: () => hex.decode(String(n.consignment)) })), media);
+  }
+  /**
+   * NFTs whose contracts the launchpad kept (it checked them when they were minted): the ones this wallet lacks are
+   * taken in, when their output is its own. `nfts`: [{ assetId, name, genesis (base64), files: [base64] }].
+   */
+  async recoverUdaFromContracts(nfts) {
+    if (typeof this.wallet?.adoptUdaGenesis !== 'function') throw new Error('This RGB engine can\'t recover NFTs: update MASKED.');
+    const list = (Array.isArray(nfts) ? nfts : []).filter((n) => n?.assetId && typeof n.genesis === 'string');
+    const media = [];
+    for (const n of list) for (const f of n.files || []) { try { media.push(unb64(String(f))); } catch { /* skipped */ } }
+    return this.adoptMissingUda(list.map((n) => ({ assetId: n.assetId, name: n.name, contract: () => unb64(String(n.genesis)) })), media);
+  }
+  /** Take in each of `nfts` this wallet doesn't have (see recoverUdaFrom); a full scan for outputs it never saw. */
+  async adoptMissingUda(nfts, media) {
     const have = new Set();
     try { for (const x of plain(this.wallet.listAssets([]) || {})?.uda || []) if (x?.assetId) have.add(String(x.assetId)); } catch { /* none */ }
     const missing = nfts.filter((n) => n?.assetId && !have.has(String(n.assetId)));
     const out = { found: nfts.length, added: [], waiting: [], broken: [] };
     if (!missing.length) return out;
-    const media = (Array.isArray(r.media) ? r.media : []).map(([, b]) => { try { return unb64(String(b)); } catch { return null; } }).filter(Boolean);
-    const adopt = (n) => this.wallet.adoptUdaGenesis(hex.decode(String(n.consignment)), media);
+    const adopt = (n) => this.wallet.adoptUdaGenesis(n.contract(), media);
     const notYet = (e) => /isn't in this wallet yet/.test(String(e?.message || e));
+    const one = (n) => ({ assetId: String(n.assetId), name: String(n.name || '') });
+    // one NFT that can't be taken in (its contract unreadable) doesn't stop the others
+    const broke = (n, e) => out.broken.push({ ...one(n), error: String(e?.message || e).slice(0, 160) });
     try { await this.syncWallet(); } catch { /* the adoption says if an output isn't known yet */ }
     let left = [];
-    // one NFT that can't be taken in (its contract unreadable) doesn't stop the others
-    const broke = (n, e) => out.broken.push({ assetId: String(n.assetId), name: String(n.name || ''), error: String(e?.message || e).slice(0, 160) });
     for (const n of missing) {
-      try { adopt(n); out.added.push({ assetId: String(n.assetId), name: String(n.name || '') }); }
+      try { adopt(n); out.added.push(one(n)); }
       catch (e) { if (notYet(e)) left.push(n); else broke(n, e); }
     }
     // an output this wallet's state never saw (the other copy minted it): a full scan finds it, then once more
@@ -2982,11 +2998,11 @@ export class LiteWallet {
       try { await this.syncWallet({ full: true }); } catch { /* below */ }
       const again = left; left = [];
       for (const n of again) {
-        try { adopt(n); out.added.push({ assetId: String(n.assetId), name: String(n.name || '') }); }
+        try { adopt(n); out.added.push(one(n)); }
         catch (e) { if (notYet(e)) left.push(n); else broke(n, e); }
       }
     }
-    out.waiting = left.map((n) => ({ assetId: String(n.assetId), name: String(n.name || '') }));
+    out.waiting = left.map(one);
     if (out.added.length) await this.save();
     return out;
   }

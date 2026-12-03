@@ -76,3 +76,39 @@ test('recoverNfts: every backup is read (never loaded), NFTs gathered across the
   assert.equal(r.read, 2); assert.equal(r.failed, 1);
   assert.deepEqual(steps, ['1/4', '2/4', '3/4', '4/4']);
 });
+
+test('recoverUdaFromContracts: the launchpad\'s kept contracts, taken in when missing, their files with them', async () => {
+  const adopted = [];
+  const lw = new LiteWallet({ WasmWallet: {} }, { network: 'signet', indexerUrl: 'x', transportEndpoint: 'https://p', mnemonic: 'x', dataDir: 'd' });
+  lw.w = { listAssets: () => ({ uda: [{ assetId: 'have' }] }), adoptUdaGenesis: (bytes, media) => { adopted.push([Buffer.from(bytes).toString(), media.length]); return {}; } };
+  lw.syncWallet = async () => {}; lw.save = async () => {};
+  const r = await lw.recoverUdaFromContracts([
+    { assetId: 'have', name: '#1', genesis: b64(Buffer.from('g1')), files: [] },
+    { assetId: 'new', name: '#2', genesis: b64(Buffer.from('g2')), files: [b64(Buffer.from('pic')), b64(Buffer.from('meta'))] },
+    { assetId: 'junk' },
+  ]);
+  assert.deepEqual(r.added.map((x) => x.assetId), ['new']);
+  assert.deepEqual(adopted, [['g2', 2]]);
+});
+
+test('WalletRgb: the launchpad is asked for this phrase\'s addresses (its accounts and the first ten), on Mainnet', async () => {
+  const { WalletRgb, LAUNCHPADS } = await import('../src/rgb/WalletRgb.mjs');
+  const { Keyring } = await import('../src/wallet/Keyring.mjs');
+  const keys = Keyring.fromMnemonic('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', '', 'main', 0);
+  const r = Object.create(WalletRgb.prototype);
+  r.app = { state: { net: 'main' }, account: { keys }, accounts: { list: () => [{ i: 0 }, { i: 14 }] }, render() {} };
+  const given = [];
+  r.service = { recoverFromLaunchpad: async (nfts) => { given.push(...nfts); return { added: nfts.map((n) => ({ assetId: n.assetId, name: n.name })), waiting: [] }; } };
+  const addrs = r.myAddresses();
+  assert.equal(addrs.length, 11, 'accounts 1 to 10, and account 15');
+  assert.ok(addrs.every((a) => /^bc1p/.test(a)));
+  assert.equal(addrs[0], keys.funding('main').address);
+  let url = '';
+  const out = await r.recoverFromLaunchpad({ fetchFn: async (u) => { url = u; return { ok: true, json: async () => ({ nfts: [{ assetId: 'a1', name: 'SecretWiz #3856', genesis: 'Zw==', files: [] }] }) }; } });
+  assert.ok(url.startsWith(`${LAUNCHPADS.mainnet}/api/nft-geneses?address=bc1p`));
+  assert.equal(url.split('address=').length - 1, 11);
+  assert.deepEqual(out.added.map((a) => a.name), ['SecretWiz #3856']); assert.equal(given.length, 1);
+  // a network without a launchpad: not asked
+  r.app.state.net = 'testnet';
+  assert.equal(await r.recoverFromLaunchpad({ fetchFn: async () => { throw new Error('asked'); } }), null);
+});

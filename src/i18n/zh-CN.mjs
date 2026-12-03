@@ -1498,7 +1498,11 @@ export const ZH_CN = {
   "Of which royalty": "其中版税",
   // missing NFTs back from backups (2.32.19)
   "Missing NFTs?": "NFT 不见了？",
-  "If NFTs you minted or bought are gone after a load, or after using this wallet in two places, MASKED looks through your cloud backups and this browser's earlier states and adds back any it finds. Nothing is replaced or sent.": "如果你铸造或购买的 NFT 在载入备份后、或在两个地方使用这个钱包后不见了，MASKED 会查看你的云端备份和此浏览器之前的状态，把找到的 NFT 加回来。不会替换或发送任何东西。",
+  "If NFTs you minted or bought are gone, MASKED looks through your cloud backups, this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.": "如果你铸造或购买的 NFT 不见了，MASKED 会查看你的云端备份、此浏览器之前的状态和 MASKED 发射台（在那里铸造的每个 NFT 它都保存了），把找到的 NFT 加回来。不会替换或发送任何东西。",
+  "No missing NFTs: {0} backups looked through, and the launchpad.": "没有缺少的 NFT：已查看 {0} 个备份和发射台。",
+  "No missing NFTs: {0} backup looked through, and the launchpad.": "没有缺少的 NFT：已查看 {0} 个备份和发射台。",
+  "No missing NFTs: {0} backups looked through.": "没有缺少的 NFT：已查看 {0} 个备份。",
+  "Asking the launchpad for NFTs minted by this wallet…": "正在向发射台查询此钱包铸造的 NFT…",
   "Recover missing NFTs": "找回缺少的 NFT",
   "Looking through backup {0} of {1}…": "正在查看第 {0} 个备份（共 {1} 个）…",
   "Recovered {0} NFT: {1}.": "已找回 {0} 个 NFT：{1}。",

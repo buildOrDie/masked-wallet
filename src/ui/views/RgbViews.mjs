@@ -684,10 +684,10 @@ export class RgbSettings {
     const names = (l) => l.map((a) => esc(a.name || short(a.assetId, 8))).join(', ');
     const result = !x ? '' : x.added.length
       ? `<p class="info small">Recovered ${x.added.length} NFT${x.added.length > 1 ? 's' : ''}: ${names(x.added)}.</p>`
-      : `<p class="muted small">No missing NFTs in the ${x.read} backup${x.read === 1 ? '' : 's'} looked through.${x.failed ? ` ${x.failed} couldn't be read.` : ''}</p>`;
+      : `<p class="muted small">No missing NFTs: ${x.read} backup${x.read === 1 ? '' : 's'} looked through${x.launchpad != null ? ', and the launchpad' : ''}.${x.failed ? ` ${x.failed} couldn't be read.` : ''}</p>`;
     const wait = x?.waiting?.length ? `<p class="muted small">${x.waiting.length} more (${names(x.waiting)}) are on outputs this wallet doesn't see: another wallet's, or not synced yet. Try again after a refresh.</p>` : '';
     return `<div class="cloud-box"><b>Missing NFTs?</b>
-      <p class="muted small">If NFTs you minted or bought are gone after a load, or after using this wallet in two places, MASKED looks through your cloud backups and this browser's earlier states and adds back any it finds. Nothing is replaced or sent.</p>
+      <p class="muted small">If NFTs you minted or bought are gone, MASKED looks through your cloud backups, this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.</p>
       <button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}</div>`;
   }
   /** Check against the chain: outputs this wallet counts that another copy of it already spent. */
