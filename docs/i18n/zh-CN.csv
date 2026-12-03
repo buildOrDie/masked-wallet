@@ -1444,6 +1444,8 @@ screen,English,中文,reviewed,note
 "2.32.8: RGB wallet screen, Home RGB card","No missing NFTs: {0} backup looked through, and the launchpad.","没有缺少的 NFT：已查看 {0} 个备份和发射台。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","No missing NFTs: {0} backups looked through.","没有缺少的 NFT：已查看 {0} 个备份。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Asking the launchpad for NFTs minted by this wallet…","正在向发射台查询此钱包铸造的 NFT…","no",""
+"2.32.8: RGB wallet screen, Home RGB card","Asking the launchpad…","正在查询发射台…","no",""
+"2.32.8: RGB wallet screen, Home RGB card","Looking for your backups…","正在查找你的备份…","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Recover missing NFTs","找回缺少的 NFT","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Looking through backup {0} of {1}…","正在查看第 {0} 个备份（共 {1} 个）…","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Recovered {0} NFT: {1}.","已找回 {0} 个 NFT：{1}。","no",""

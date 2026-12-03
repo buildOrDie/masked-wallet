@@ -1503,6 +1503,8 @@ export const ZH_CN = {
   "No missing NFTs: {0} backup looked through, and the launchpad.": "没有缺少的 NFT：已查看 {0} 个备份和发射台。",
   "No missing NFTs: {0} backups looked through.": "没有缺少的 NFT：已查看 {0} 个备份。",
   "Asking the launchpad for NFTs minted by this wallet…": "正在向发射台查询此钱包铸造的 NFT…",
+  "Asking the launchpad…": "正在查询发射台…",
+  "Looking for your backups…": "正在查找你的备份…",
   "Recover missing NFTs": "找回缺少的 NFT",
   "Looking through backup {0} of {1}…": "正在查看第 {0} 个备份（共 {1} 个）…",
   "Recovered {0} NFT: {1}.": "已找回 {0} 个 NFT：{1}。",

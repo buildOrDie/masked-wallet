@@ -688,7 +688,9 @@ export class RgbSettings {
     const wait = x?.waiting?.length ? `<p class="muted small">${x.waiting.length} more (${names(x.waiting)}) are on outputs this wallet doesn't see: another wallet's, or not synced yet. Try again after a refresh.</p>` : '';
     return `<div class="cloud-box"><b>Missing NFTs?</b>
       <p class="muted small">If NFTs you minted or bought are gone, MASKED looks through your cloud backups, this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.</p>
-      <button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}</div>`;
+      ${r.recovering
+    ? `<button class="btn ghost wide spin" disabled>${I.refresh}<span>${esc(r.recovering)}</span></button>`
+    : `<button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}`}</div>`;
   }
   /** Check against the chain: outputs this wallet counts that another copy of it already spent. */
   static repair(r) {

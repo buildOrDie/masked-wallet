@@ -932,7 +932,7 @@ export class WalletRgb {
     const base = LAUNCHPADS[this.profile.id];
     const addrs = this.myAddresses();
     if (!base || !addrs.length || !this.service?.recoverFromLaunchpad) return null;
-    this.message = 'Asking the launchpad for NFTs minted by this wallet…'; this.app.render?.();
+    this.recovering = 'Asking the launchpad…'; this.app.render?.();
     const r = await fetchFn(`${base}/api/nft-geneses?${addrs.map((a) => `address=${encodeURIComponent(a)}`).join('&')}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(`The launchpad didn't answer (${r.status}).`);
     const j = await r.json();
@@ -1467,6 +1467,7 @@ export class WalletRgb {
       // before loads) is looked through, and NFTs this wallet lost are added back. Nothing is replaced or sent
       case 'recoverNfts': return this.run(async () => {
         if (!this.service?.recoverNfts) throw new Error('Open RGB first.');
+        this.recovering = 'Looking for your backups…'; app.render();
         const sources = [];
         let cloudError = '';
         for (let i = 0; i < (this.service.beforeLoads?.() || []).length; i++) sources.push(() => this.service.beforeLoad(i));
@@ -1478,10 +1479,14 @@ export class WalletRgb {
           for (const v of versions) sources.push(async () => { const body = await this.cloudApi.get(keys.id, v.version); return body ? openCloud(keys, body, 0) : null; });
         }
         this.recovered = null;
+        // the button itself says where it is (a spinner and the step), so the person sees it working
+        this.recovering = sources.length ? `Looking through backup 1 of ${sources.length}…` : 'Asking the launchpad…'; app.render();
+        try {
         const r = sources.length
-          ? await this.service.recoverNfts(sources, (i, n) => { this.message = `Looking through backup ${i} of ${n}…`; app.render(); })
+          ? await this.service.recoverNfts(sources, (i, n) => { this.recovering = `Looking through backup ${i} of ${n}…`; app.render(); })
           : { added: [], waiting: [], read: 0, failed: 0 };
         // then the launchpad: it keeps the contract of every NFT minted there (since escrow 61), for the minting address
+        this.recovering = 'Asking the launchpad…'; app.render();
         const lp = await this.recoverFromLaunchpad().catch((e) => { console.warn('[MASKED] launchpad recovery', e); return null; });
         if (lp) {
           const have = new Set(r.added.map((a) => a.assetId));
@@ -1495,6 +1500,7 @@ export class WalletRgb {
         await this.refresh();
         app.toast(r.added.length ? `Recovered ${r.added.length} NFT${r.added.length > 1 ? 's' : ''}: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}` : `No missing NFTs found in ${r.read} backup${r.read === 1 ? '' : 's'}.`, 6000);
         if (cloudError && !r.added.length) app.toast(`Couldn't reach your cloud backups (${cloudError}). Check your connection (a VPN may help), then try again.`, 6000);
+        } finally { this.recovering = ''; app.render(); }
       });
       case 'repairCheck': return this.run(async () => {
         const gone = await this.service.repairFromChain({ fix: false });
