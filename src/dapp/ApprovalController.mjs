@@ -94,10 +94,25 @@ export class ApprovalController {
     try { if (!this.port) this.port = platform.connect(`approval:${id}`); } catch {}
     try {
       const r = await platform.message({ type: 'getRequest', id });
-      if (!r) { this.active = { id, gone: true }; this.app.render(); return; }
+      if (!r) return this.gone();
       this.active = { id, ...r, loading: false };
-    } catch { this.active = { id, gone: true }; }
+    } catch { return this.gone(); }
     this.prepare();
+  }
+
+  /**
+   * The request isn't there any more (answered, timed out, or Chrome restarted MASKED's background and forgot it).
+   * In the toolbar popup that is just MASKED: open the wallet instead of a dead "expired" screen, and tell the
+   * background to open the wallet next time too (Chrome can keep the button pointing at an old request).
+   */
+  gone() {
+    const platform = this.app.platform, id = this.id;
+    if (platform.hasExt && !platform.local && platform.inToolbarPopup) {
+      try { platform.message({ type: 'resetPopup' })?.catch?.(() => {}); } catch { /* the wallet opens anyway */ }
+      try { location.replace('masked.html?popup=1'); return; } catch { /* shown below */ }
+    }
+    this.active = { id, gone: true };
+    this.app.render();
   }
 
   /** Build whatever the screen needs (fees, PSBT breakdown). Re-run after each sync. */

@@ -19,6 +19,8 @@ async function setSites(s) { await chrome.storage.local.set({ 'masked.sites': s 
 // (older Chrome, no focused window), a small popup window is used instead.
 const POPUP = 'masked.html?popup=1';
 async function resetPopup() { if (![...pending.values()].some((p) => p.mode === 'popup')) await chrome.action.setPopup({ popup: POPUP }).catch(() => {}); }
+// a new background (Chrome stops it when idle) has no requests: the button opens the wallet, never an old request's page
+chrome.action?.setPopup?.({ popup: POPUP })?.catch?.(() => {});
 async function showApproval(id) {
   const url = `masked.html?req=${id}`;
   if (chrome.action?.openPopup) {
@@ -131,6 +133,7 @@ chrome.runtime.onConnect.addListener((port) => {
 // The wallet page (approval window) asks for its request and returns the answer here.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || sender.url?.startsWith('http')) return; // extension pages only
+  if (msg?.type === 'resetPopup') { resetPopup().finally(() => sendResponse(true)); return true; }
   if (msg?.type === 'getRequest') {
     const p = pending.get(msg.id);
     sendResponse(p ? { origin: p.origin, method: p.method, params: p.params } : null);

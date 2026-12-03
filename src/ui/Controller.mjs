@@ -190,6 +190,8 @@ export class Controller {
     if (t.hasAttribute('data-ap-topup')) { await app.approvals.topUp(); return true; }
     if (t.hasAttribute('data-ap-fix')) { await app.approvals.fix(t.getAttribute('data-ap-fix')); return true; }
     if (t.hasAttribute('data-reject')) { app.approvals.reject(); return true; }
+    // an expired request's Close (no inline onclick: the extension's page rules block it)
+    if (t.hasAttribute('data-ap-close')) { try { window.close(); } catch { /* a tab: nothing to close */ } return true; }
     if (d.unsite) { await app.sites.disconnect(d.unsite); this.render(); return true; }
     if (t.hasAttribute('data-dropback')) { state.drop = { stage: 'form' }; this.render(); return true; }
     if (d.offrm) { app.offline.remove(d.offrm); this.render(); return true; }
