@@ -1475,6 +1475,7 @@ export const ZH_CN = {
   "Sent & received": "发送和接收",
   "Moves": "内部转移",
   "NFTs": "NFT",
+  "Tokens": "代币",
   "NFT": "NFT",
   "Verified": "已验证",
   "Unverified": "未验证",

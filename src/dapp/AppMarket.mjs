@@ -9,7 +9,8 @@ import { tr } from '../i18n/translate.mjs';
 export const MARKET_SITES = { signet: 'https://signet.maskedwallet.com', main: 'https://maskedwallet.com' };
 /** The sites the app answers (the extension answers any site the person connects; the app frame only shows these). */
 export const APP_SITES = new Set(['https://maskedwallet.com', 'https://www.maskedwallet.com', 'https://signet.maskedwallet.com']);
-export const MARKET_PAGES = [['rgb', 'Market'], ['launch', 'Launchpad']];
+/** The Market tab's pages: the NFT market, the token market, the Launchpad (the site's own addresses). */
+export const MARKET_PAGES = [['rgb/marketplace', 'NFTs'], ['rgb/tokens', 'Tokens'], ['launch', 'Launchpad']];
 export const TO_APP = 'masked-app';
 export const TO_SITE = 'masked-site';
 const SITES_KEY = 'masked.app.sites';
@@ -20,7 +21,7 @@ export class AppMarket {
     this.app = app;
     /** @type {Map<string, { origin: string, method: string, params: any, resolve: (v: any) => void, reject: (e: any) => void }>} */
     this.pending = new Map();
-    this.page = 'rgb';
+    this.page = MARKET_PAGES[0][0];
     this.box = null; this.frame = null;
     this.loaded = '';      // the address the frame was opened at
     this.siteOrigin = '';  // the site that last asked (where events go)

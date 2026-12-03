@@ -1,7 +1,7 @@
 // The phone app's Market tab: the site in the frame asks through postMessage, the app answers like the extension.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AppMarket, APP_SITES, TO_APP, TO_SITE } from '../src/dapp/AppMarket.mjs';
+import { AppMarket, APP_SITES, MARKET_PAGES, TO_APP, TO_SITE } from '../src/dapp/AppMarket.mjs';
 
 const SITE = 'https://signet.maskedwallet.com';
 
@@ -102,5 +102,7 @@ test('the Market tab opens Mainnet\'s market on Mainnet, Signet\'s on Signet, no
   assert.equal(m.url('main', 'rgb'), 'https://maskedwallet.com/rgb?app=masked');
   assert.equal(m.url('signet', 'launch'), 'https://signet.maskedwallet.com/launch?app=masked');
   assert.equal(m.url('testnet', 'rgb'), '');
+  assert.deepEqual(MARKET_PAGES.map(([k]) => k), ['rgb/marketplace', 'rgb/tokens', 'launch']);
+  assert.equal(m.url('main'), 'https://maskedwallet.com/rgb/marketplace?app=masked');
   assert.ok(APP_SITES.has('https://maskedwallet.com'));
 });
