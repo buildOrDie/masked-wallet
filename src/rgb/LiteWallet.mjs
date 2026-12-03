@@ -2646,7 +2646,7 @@ export class LiteWallet {
     const done = store.get(id);
     if (done?.mint && done.txid && !done.failed) {
       if (await this.knowsTx(done.txid)) return { txid: done.txid };
-      if (done.partialHex && Date.now() - Number(done.at || 0) < 10 * 60_000) return { txid: done.txid, mint: { tx: done.partialHex, genesis: done.genesis || done.batch?.[0]?.genesis, ...(done.batch ? { geneses: done.batch.map((x) => x.genesis) } : {}) } };
+      if (done.partialHex && Date.now() - Number(done.at || 0) < 10 * 60_000) return { txid: done.txid, contracts: (done.batch || [{ assetId: done.assetId, genesis: done.genesis, files: done.files }]).map((x, i) => ({ kind: 'uda-genesis', assetId: x.assetId, name: String(done.names?.[i] || ''), txid: done.txid, vout: 3 + i, genesis: x.genesis, files: x.files })), mint: { tx: done.partialHex, genesis: done.genesis || done.batch?.[0]?.genesis, ...(done.batch ? { geneses: done.batch.map((x) => x.genesis) } : {}) } };
       store.del?.(id);
     }
     const m = listing.mint;
@@ -2716,12 +2716,15 @@ export class LiteWallet {
     store.set(id, {
       role: 'buyer', mint: true, assetId: first.assetId, amount: String(minted.length), priceSats: String(price), txid, partialHex,
       ...(minted.length > 1 ? { batch: minted, assetIds: minted.map((x) => x.assetId) } : { genesis: first.genesis, files: first.files }),
+      names: nfts.map((x) => String(x.r.name)),
       posted: false, at: Date.now(),
     });
     // its coins are taken: a second claim right after pays with others
     this.spentNow(pay.coins.map((c) => c.outpoint));
     await this.save();
-    return { txid, assetId: first.assetId, ...(minted.length > 1 ? { assetIds: minted.map((x) => x.assetId) } : {}), mint: { tx: partialHex, genesis: first.genesis, ...(minted.length > 1 ? { geneses: minted.map((x) => x.genesis) } : {}) } };
+    // each NFT's contract, for the wallet's contract vault: saved there before the claim goes to the launchpad
+    const contracts = minted.map((x, i) => ({ kind: 'uda-genesis', assetId: x.assetId, name: String(nfts[i].r.name), txid, vout: 3 + i, genesis: x.genesis, files: x.files }));
+    return { txid, assetId: first.assetId, ...(minted.length > 1 ? { assetIds: minted.map((x) => x.assetId) } : {}), mint: { tx: partialHex, genesis: first.genesis, ...(minted.length > 1 ? { geneses: minted.map((x) => x.genesis) } : {}) }, contracts };
   }
   /** Can this RGB engine complete co-signed launchpad claims (the seller signs last; 2.32)? */
   get canCosign() { return this.canPresign && ['cosignedListingInfo', 'psbtExtractHexCosigned', 'checkCosignedPartial'].every((f) => typeof this.lib.WasmWallet?.[f] === 'function'); }
@@ -2963,6 +2966,20 @@ export class LiteWallet {
     const nfts = Array.isArray(r?.nfts) ? r.nfts : [];
     const media = (Array.isArray(r.media) ? r.media : []).map(([, b]) => { try { return unb64(String(b)); } catch { return null; } }).filter(Boolean);
     return this.adoptMissingUda(nfts.map((n) => ({ assetId: n?.assetId, name: n?.name, contract: () => hex.decode(String(n.consignment)) })), media);
+  }
+  /**
+   * The contracts of the NFTs this wallet holds on the output they were minted to (read out of its own state), for
+   * the contract vault: [{ kind, assetId, name, txid, vout, genesis (base64), files: [base64] }]. Each NFT's files
+   * are the pictures and attachments its wallet holds (the engine doesn't say which file is whose: all go with each
+   * batch the caller uploads). Nothing changes.
+   */
+  ownUdaContracts() {
+    if (!this.canRecoverNfts || typeof this.wallet?.backup !== 'function') return { nfts: [], files: [] };
+    const pw = b64(crypto.getRandomValues(new Uint8Array(24)));
+    const r = this.lib.WasmWallet.udaGenesesInBackup(this.wallet.backup(pw), pw);
+    const nfts = (Array.isArray(r?.nfts) ? r.nfts : []).filter((n) => n?.assetId && n.consignment).map((n) => ({ kind: 'uda-genesis', assetId: String(n.assetId), name: String(n.name || ''), txid: String(n.txid || ''), vout: Number(n.vout), genesis: b64(hex.decode(String(n.consignment))) }));
+    const files = (Array.isArray(r?.media) ? r.media : []).map(([, b]) => String(b)).filter(Boolean);
+    return { nfts, files };
   }
   /**
    * NFTs whose contracts the launchpad kept (it checked them when they were minted): the ones this wallet lacks are

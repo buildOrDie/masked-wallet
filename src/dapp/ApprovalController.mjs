@@ -72,6 +72,20 @@ export function fixesFor(method, text) {
   return [{ id: 'refresh', label: 'Refresh and try again' }];
 }
 
+/**
+ * A claim this wallet minted (`out.contracts`): its NFT contracts into the contract vault, before anything goes out.
+ * Throws when they can't be saved (the claim isn't sent, nothing is paid). The contracts never go to the site.
+ */
+export async function keepMinted(r, out, step = (_t) => {}) {
+  if (!out?.contracts) return;
+  const list = out.contracts; delete out.contracts;
+  if (!list.length || typeof r.keepContracts !== 'function') return;
+  step(list.length > 1 ? `Backing up your ${list.length} NFTs…` : 'Backing up your NFT…');
+  try { await r.keepContracts(list); } catch (e) {
+    throw new Error(`Your NFT couldn't be backed up (${String(e?.message || e).slice(0, 80)}), so the claim wasn't sent. Nothing was paid. Check your connection (a VPN may help), then try again.`);
+  }
+}
+
 export class ApprovalController {
   /** How long an approval waits for its preparation (a sync, the RGB engine finishing another operation). */
   static PREP_WAIT_MS = 120_000;
@@ -761,6 +775,9 @@ export class ApprovalController {
       case 'rgbInstantBuy': step('Waiting for RGB…'); return this.rgbBusy(async () => {
         prepared(''); const r = app.rgb, P = a.params;
         const out = await r.service.instantBuy({ ...P, feeRate: rgbRate(P, r), quick: true, onStep: step });
+        // a launchpad claim minted here: its NFT contracts are saved to the contract vault before the claim goes to the
+        // launchpad (which sends it to the network). Not saved: the claim isn't sent, nothing is paid, it can be retried
+        await keepMinted(r, out, step);
         later(r);
         return out;
       });
@@ -793,6 +810,7 @@ export class ApprovalController {
             const x = part[j], k = first + j;
             try {
               const out = await r.service.instantBuy({ ...x, network: P.network, feeRate, onStep: (t) => step(`${k + 1} of ${n}: ${t}`) });
+              await keepMinted(r, out, step);
               results.push({ offerId: x.offerId, txid: out.txid });
             } catch (e) {
               const error = rgbError(e, r.profile);

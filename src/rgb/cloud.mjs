@@ -105,6 +105,30 @@ export async function open(keys, body, minVersion = 0) {
   return JSON.parse(await unpackPlain(unpad(new Uint8Array(plain))));
 }
 
+// ---- the contract vault (add-only): each NFT contract on its own, never replaced, never deleted ----
+// The same keys as the backups; what's signed is the SHA-256 of the encrypted upload (its name on the server).
+const CONTRACT_DOMAIN = 'MASKED rgb contracts v1';
+const contractKey = (iv, data) => bytesToHex(sha256(concatBytes(iv, data)));
+const contractMessage = (id, key) => sha256(te.encode(`${CONTRACT_DOMAIN}\nPUT\n${id}\n${key}`));
+const contractAad = (id) => te.encode(`${CONTRACT_DOMAIN}|${id}`);
+
+/** Encrypt and sign one contract record (a plain object) for the vault. */
+export async function sealContract(keys, record) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: contractAad(keys.id) }, keys.encKey, te.encode(JSON.stringify(record))));
+  const key = contractKey(iv, data);
+  return { v: 1, iv: b64(iv), data: b64(data), sig: bytesToHex(schnorr.sign(contractMessage(keys.id, key), keys.signKey)), key };
+}
+/** Check and open one contract the vault returned (throws if it isn't this wallet's or was changed). */
+export async function openContract(keys, body) {
+  if (body?.v !== 1) throw new Error('Not a MASKED contract.');
+  const iv = unb64(body.iv), data = unb64(body.data);
+  if (!schnorr.verify(body.sig, contractMessage(keys.id, contractKey(iv, data)), keys.id)) throw new Error('The contract\'s signature does not match this wallet.');
+  let plain;
+  try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: contractAad(keys.id) }, keys.encKey, data); } catch { throw new Error('The contract could not be decrypted with this wallet.'); }
+  return JSON.parse(td.decode(plain));
+}
+
 export class CloudError extends Error {
   constructor(message, status = 0, latest = 0) { super(message); this.status = status; this.latest = latest; }
 }
@@ -160,6 +184,36 @@ export class RgbCloud {
     const { status, json } = await this.call('PUT', id, sealed);
     if (status === 409) throw new CloudError('A newer RGB cloud backup was saved from another browser.', 409, Number(json?.latest) || 0);
     if (status !== 200 && status !== 201) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
+    return json;
+  }
+  /** The contract vault's address (next to the backups'). */
+  get contractsBase() { return this.base.replace(/backup\/?$/, 'contracts/'); }
+  async callContracts(method, path, body) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), this.timeout);
+    try {
+      const res = await this.fetchFn(this.contractsBase + path, { method, signal: ctl.signal, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', credentials: 'omit' });
+      return { status: res.status, json: await res.json().catch(() => ({})) };
+    } catch { throw new CloudError('Could not reach the MASKED backup server.'); }
+    finally { clearTimeout(t); }
+  }
+  /** Store one sealed contract (sealContract). Stored before, or now: fine. */
+  async contractPut(id, sealed) {
+    const { key, ...body } = sealed;
+    const { status, json } = await this.callContracts('PUT', id, body);
+    if (status !== 200 && status !== 201) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
+    return json;
+  }
+  /** Every stored contract: [{ key, at, bytes }] ([] on a server without the vault). */
+  async contractList(id) {
+    const { status, json } = await this.callContracts('GET', id);
+    if (status === 404) return [];
+    if (status !== 200) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
+    return Array.isArray(json?.items) ? json.items : [];
+  }
+  async contractGet(id, key) {
+    const { status, json } = await this.callContracts('GET', `${id}/${key}`);
+    if (status === 404) return null;
+    if (status !== 200) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
     return json;
   }
   /** Delete every stored version (signed, timestamped). */

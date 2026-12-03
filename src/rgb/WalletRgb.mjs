@@ -2,7 +2,7 @@ import { RGB_BETA_KEY, RGB_MAINNET, RGB_PROFILE_KEY, fromBase, newAsset, profile
 import { toHex, enc } from '../core/bytes.mjs';
 import { encryptRgb } from './backup.mjs';
 import { Keyring } from '../wallet/Keyring.mjs';
-import { CLOUD_KEY, RgbCloud, cloudKeys, seal, open as openCloud } from './cloud.mjs';
+import { CLOUD_KEY, RgbCloud, cloudKeys, seal, open as openCloud, sealContract, openContract } from './cloud.mjs';
 
 /** Shown when another copy of this wallet saved newer RGB data than this one has. */
 export const RGB_CONFLICT_MSG = 'This wallet\'s RGB is also open in another copy of MASKED (another browser or profile, a second MASKED extension, or the phone app), and that copy saved newer RGB data. Moving tokens here could use outputs that copy already spent. Use RGB in that copy, or, if this one has your latest tokens, open Settings → RGB → cloud backup and make it the backup.';
@@ -281,6 +281,8 @@ export class WalletRgb {
       this.cloudMark(version);
       this.confirmBackup(gen);
       this.cloud.error = ''; this.cloud.conflict = 0;
+      // NFTs not in the contract vault yet (minted before it, or by another copy): added there, quietly
+      this.vaultOwnNfts().catch((e) => console.warn('[MASKED] contract vault', e?.message || e));
       // where a backup spends its time, in the console (engine = the RGB engine making it)
       try { console.info('[MASKED] RGB cloud backup', JSON.stringify({ ...this.service.lastBackupTimings, total: Date.now() - t0, backup: t1 - t0, seal: t2 - t1, upload: Date.now() - t2, uploadMb: +(String(body.data).length / 1048576).toFixed(2) })); } catch { /* no console */ }
       return true;
@@ -941,6 +943,64 @@ export class WalletRgb {
     const out = await this.service.recoverFromLaunchpad(nfts);
     return { found: nfts.length, added: out.added, waiting: out.waiting };
   }
+  // ---- the contract vault (add-only, next to the cloud backups): each NFT contract on its own, never replaced ----
+  /** The NFTs (asset IDs) this browser knows are in the vault already. */
+  vaulted() { try { return new Set(JSON.parse(localStorage.getItem(`${this.profile.vaultKey}.vaulted`) || '[]')); } catch { return new Set(); } }
+  markVaulted(ids) {
+    try { const all = [...new Set([...this.vaulted(), ...ids])].slice(-20000); localStorage.setItem(`${this.profile.vaultKey}.vaulted`, JSON.stringify(all)); } catch { /* asked again next time */ }
+  }
+  /**
+   * Save contracts to the vault: `records` are uploaded one by one (twice at most each). Throws when one doesn't save.
+   * Off with the cloud backup (the person's choice): nothing is sent, `{ skipped: true }`.
+   */
+  async keepContracts(records) {
+    const list = (Array.isArray(records) ? records : []).filter((x) => x && (x.genesis || x.nfts));
+    if (!this.cloudOn || !list.length) return { skipped: true, saved: 0 };
+    const keys = await this.cloudKeysNow();
+    for (const rec of list) {
+      const sealed = await sealContract(keys, { v: 1, at: Date.now(), ...rec });
+      try { await this.cloudApi.contractPut(keys.id, sealed); } catch { await this.cloudApi.contractPut(keys.id, sealed); }
+    }
+    this.markVaulted(list.flatMap((x) => (x.nfts ? x.nfts.map((n) => n.assetId) : [x.assetId])));
+    return { saved: list.length };
+  }
+  /**
+   * The NFTs this wallet holds where they were minted (bought ones are kept by their sale) and the vault doesn't
+   * have yet: uploaded, at most once an hour. For NFTs minted before the vault, and by older MASKED versions.
+   */
+  async vaultOwnNfts({ force = false } = {}) {
+    if (!this.cloudOn || !this.service?.ownUdaContracts || this.vaulting) return 0;
+    const key = `${this.profile.vaultKey}.vaulted-at`;
+    try { if (!force && Date.now() - Number(localStorage.getItem(key) || 0) < 3600_000) return 0; } catch { /* asked anyway */ }
+    this.vaulting = true;
+    try {
+      const { nfts, files } = await this.service.ownUdaContracts();
+      const have = this.vaulted(), missing = nfts.filter((n) => !have.has(n.assetId));
+      // pictures and attachments go with each pack (the engine doesn't say whose is whose); too many: without them
+      const size = files.reduce((t, f) => t + f.length, 0), withFiles = size < 6 * 1024 * 1024;
+      for (let i = 0; i < missing.length; i += 50) await this.keepContracts([{ kind: 'uda-pack', nfts: missing.slice(i, i + 50), files: withFiles ? files : [] }]);
+      try { localStorage.setItem(key, String(Date.now())); } catch { /* */ }
+      return missing.length;
+    } finally { this.vaulting = false; }
+  }
+  /** NFTs from the vault this wallet lacks: taken in (see recoverFromLaunchpad). */
+  async recoverFromVault() {
+    if (!this.cloudOn || !this.service?.recoverFromVault) return null;
+    this.recovering = 'Looking in your contract vault…'; this.app.render?.();
+    const keys = await this.cloudKeysNow();
+    const items = await this.cloudApi.contractList(keys.id);
+    const nfts = [], seen = new Set();
+    for (const it of items) {
+      let rec; try { const body = await this.cloudApi.contractGet(keys.id, it.key); rec = body && await openContract(keys, body); } catch { continue; }
+      // a pack's pictures go with its first NFT (they are pooled when the NFTs are taken in)
+      const list = rec?.kind === 'uda-pack' ? (rec.nfts || []).map((n, k) => ({ ...n, files: k ? [] : rec.files || [] })) : rec?.kind === 'uda-genesis' ? [rec] : [];
+      for (const n of list) if (n?.assetId && typeof n.genesis === 'string' && !seen.has(n.assetId)) { seen.add(n.assetId); nfts.push(n); }
+    }
+    if (!nfts.length) return { found: 0, added: [], waiting: [] };
+    const out = await this.service.recoverFromVault(nfts);
+    this.markVaulted(nfts.map((n) => n.assetId));
+    return { found: nfts.length, added: out.added, waiting: out.waiting };
+  }
   /**
    * After a load replaced this browser's RGB: NFTs only the replaced state had (minted or bought in this copy) are
    * added back, so a load never takes NFTs away. Quiet: a failure leaves the load as it was. Returns a note for the toast.
@@ -1493,6 +1553,14 @@ export class WalletRgb {
           for (const a of lp.added) if (!have.has(a.assetId)) r.added.push(a);
           r.waiting = [...r.waiting.filter((a) => !lp.added.some((x) => x.assetId === a.assetId)), ...lp.waiting.filter((a) => !have.has(a.assetId) && !r.waiting.some((x) => x.assetId === a.assetId))];
           r.launchpad = lp.found;
+        }
+        // then the contract vault: every NFT contract this wallet ever saved there (add-only)
+        const vt = await this.recoverFromVault().catch((e) => { console.warn('[MASKED] vault recovery', e); return null; });
+        if (vt) {
+          const have = new Set(r.added.map((a) => a.assetId));
+          for (const a of vt.added) if (!have.has(a.assetId)) r.added.push(a);
+          r.waiting = [...r.waiting.filter((a) => !vt.added.some((x) => x.assetId === a.assetId)), ...vt.waiting.filter((a) => !have.has(a.assetId) && !r.waiting.some((x) => x.assetId === a.assetId))];
+          r.vault = vt.found;
         }
         this.message = '';
         this.recovered = { ...r, at: Date.now() };

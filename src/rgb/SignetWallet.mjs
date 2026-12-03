@@ -180,6 +180,10 @@ export class SignetWallet {
   }
   /** NFTs whose contracts the launchpad kept for this wallet's addresses: taken in when this wallet lacks them. */
   recoverFromLaunchpad(nfts) { return this.mutate((w) => w.recoverUdaFromContracts(nfts)); }
+  /** NFTs from the wallet's contract vault: taken in when this wallet lacks them (the same as the launchpad's). */
+  recoverFromVault(nfts) { return this.mutate((w) => w.recoverUdaFromContracts(nfts)); }
+  /** The contracts of the NFTs this wallet holds where they were minted, for the contract vault (nothing changes). */
+  ownUdaContracts() { return this.exclusive(async () => { const w = this.requireWallet(); return w.ownUdaContracts ? w.ownUdaContracts() : { nfts: [], files: [] }; }); }
   /** The kept states: [{ at }] newest first; `beforeLoad(i)` is one of them as a backup to load. */
   beforeLoads() { return this.readBeforeLoads().map((x) => ({ at: x.at })); }
   beforeLoad(i) { return this.readBeforeLoads()[Number(i)]?.backup || null; }

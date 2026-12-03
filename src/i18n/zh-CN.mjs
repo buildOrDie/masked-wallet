@@ -1475,7 +1475,6 @@ export const ZH_CN = {
   "Sent & received": "发送和接收",
   "Moves": "内部转移",
   "NFTs": "NFT",
-  "Tokens": "代币",
   "NFT": "NFT",
   "Verified": "已验证",
   "Unverified": "未验证",
@@ -1499,7 +1498,7 @@ export const ZH_CN = {
   "Of which royalty": "其中版税",
   // missing NFTs back from backups (2.32.19)
   "Missing NFTs?": "NFT 不见了？",
-  "If NFTs you minted or bought are gone, MASKED looks through your cloud backups, this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.": "如果你铸造或购买的 NFT 不见了，MASKED 会查看你的云端备份、此浏览器之前的状态和 MASKED 发射台（在那里铸造的每个 NFT 它都保存了），把找到的 NFT 加回来。不会替换或发送任何东西。",
+  "If NFTs you minted or bought are gone, MASKED looks through your cloud backups, your contract vault (every NFT contract this wallet saved, never replaced), this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.": "如果你铸造或购买的 NFT 不见了，MASKED 会查看你的云端备份、你的合约保险库（此钱包保存过的每个 NFT 合约，永不覆盖）、此浏览器之前的状态和 MASKED 发射台（在那里铸造的每个 NFT 它都保存了），把找到的 NFT 加回来。不会替换或发送任何东西。",
   "No missing NFTs: {0} backups looked through, and the launchpad.": "没有缺少的 NFT：已查看 {0} 个备份和发射台。",
   "No missing NFTs: {0} backup looked through, and the launchpad.": "没有缺少的 NFT：已查看 {0} 个备份和发射台。",
   "No missing NFTs: {0} backups looked through.": "没有缺少的 NFT：已查看 {0} 个备份。",
@@ -1508,6 +1507,11 @@ export const ZH_CN = {
   "Looking for your backups…": "正在查找你的备份…",
   "Recover missing NFTs": "找回缺少的 NFT",
   "Looking through backup {0} of {1}…": "正在查看第 {0} 个备份（共 {1} 个）…",
+  // the contract vault (2.32.23)
+  "Looking in your contract vault…": "正在查看你的合约保险库…",
+  "Backing up your NFT…": "正在备份你的 NFT…",
+  "Backing up your {0} NFTs…": "正在备份你的 {0} 个 NFT…",
+  "Your NFT couldn't be backed up ({0}), so the claim wasn't sent. Nothing was paid. Check your connection (a VPN may help), then try again.": "你的 NFT 无法备份（{0}），所以这次铸造没有发出，没有扣费。请检查网络（可以试试 VPN），然后再试一次。",
   "Recovered {0} NFT: {1}.": "已找回 {0} 个 NFT：{1}。",
   "Recovered {0} NFTs: {1}.": "已找回 {0} 个 NFT：{1}。",
   "Recovered {0} NFT: {1}": "已找回 {0} 个 NFT：{1}",
