@@ -18,6 +18,8 @@ import { SilentOutputs, inputOf } from '../wallet/TxBuilder.mjs';
 import { LEAF_API, balanceFromReply, fmtLeaf, indexerSynced, leafScript, leafTransferOf, parseLeaf, receiverKind, vsizeOf } from './leaf.mjs';
 
 const STALE_MS = 60_000;
+// after a failed check: wait before asking again (the LEAF screen asks each time it's drawn, and a failure redraws it)
+const RETRY_MS = 60_000, DOWN_MS = 5 * 60_000; // DOWN: crc20.org says it's under maintenance
 const PENDING_MS = 3 * 86400_000; // forget an unconfirmed send after 3 days (it failed or was replaced)
 
 export class LeafBook {
@@ -30,6 +32,7 @@ export class LeafBook {
 
   reset() {
     this.gen = (this.gen || 0) + 1; // a refresh started before a reset (another account) is thrown away
+    this.retryAt = 0;
     /** @type {bigint|null} */ this.pub = null;
     /** Shielded addresses that hold LEAF: { address, atoms, coinKey|null } */
     this.sh = [];
@@ -52,17 +55,18 @@ export class LeafBook {
   remember(address) { if (address) this.store.setJson(this.seenKey, [...new Set([...this.seen(), address])]); }
 
   async get(path) {
-    let r;
+    let r, text = '';
     for (let i = 0; i < 3; i++) {
       try { r = await this.fetch(`${LEAF_API}${path}`); }
       catch { throw new Error("Can't reach crc20.org right now."); }
+      text = await r.text();
       if (r.status !== 503 && r.status !== 429) break;
+      if (/"maintenance"/.test(text)) break; // down on purpose: asking again now won't help
       await new Promise((res) => setTimeout(res, 1000 * (i + 1)));
     }
-    const text = await r.text();
     let j = null;
     try { j = JSON.parse(text); } catch {}
-    if (!r.ok) throw new Error(j?.error?.message || `crc20.org error ${r.status}.`);
+    if (!r.ok) { const e = new Error(j?.error?.message || `crc20.org error ${r.status}.`); if (j?.error?.code === 'maintenance') e.maintenance = true; throw e; }
     return j;
   }
 
@@ -154,7 +158,9 @@ export class LeafBook {
 
   /** Read every balance (Public, and each Shielded coin's address), at most 3 requests at a time. */
   async refresh(force = false) {
-    if (!this.on || this.busy || (!force && Date.now() - this.at < STALE_MS)) return;
+    if (!this.on || this.busy) return;
+    if (!force && Date.now() - this.at < STALE_MS) return;
+    if (!force && Date.now() < (this.retryAt || 0)) return;
     this.busy = true;
     const gen = this.gen, id = this.account.id;
     const stale = () => gen !== this.gen || id !== this.account.id;
@@ -182,9 +188,9 @@ export class LeafBook {
       this.pub = pub; this.unconfirmed = unconfirmed;
       this.sh = found.sort((x, y) => (y.atoms > x.atoms ? 1 : -1));
       this.store.setJson(this.seenKey, [...new Set([...this.seen(), ...found.map((f) => f.address)])]);
-      this.at = Date.now(); this.error = '';
+      this.at = Date.now(); this.error = ''; this.retryAt = 0;
     } catch (e) {
-      if (!stale()) this.error = e.message;
+      if (!stale()) { this.error = e.message; this.retryAt = Date.now() + (e.maintenance ? DOWN_MS : RETRY_MS); }
     } finally {
       if (gen === this.gen) this.busy = false;
       this.app.render();

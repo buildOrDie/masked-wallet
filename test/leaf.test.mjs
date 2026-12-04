@@ -200,3 +200,27 @@ test('a pending send stays reserved across a restart and a lagging indexer, unti
   await again.settlePending({ synced: true, height: 105 });
   assert.equal(again.pending().length, 0, 'applied: released');
 });
+
+test('crc20.org down: a failed check waits before asking again (no loop on each redraw); maintenance waits longer', async () => {
+  const { app, leaf } = setup();
+  let calls = 0, renders = 0;
+  const reply = (status, body) => ({ status, ok: status < 300, text: async () => JSON.stringify(body) });
+  leaf.fetch = async () => { calls++; return reply(503, { error: { code: 'maintenance', message: 'crc20.org is under maintenance. Retry later.' } }); };
+  // each failure redraws, and each redraw asks again: the loop that happened
+  app.render = () => { renders++; if (renders < 50) leaf.refresh(); };
+  leaf.at = 0;
+  await leaf.refresh();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls, 1, 'once, no retries on maintenance, and the redraw does not ask again');
+  assert.match(leaf.error, /under maintenance/);
+  assert.ok(leaf.retryAt - Date.now() > 4 * 60_000, 'maintenance: about 5 minutes before the next check');
+  // the person taps Refresh: asked at once
+  await leaf.refresh(true);
+  assert.equal(calls, 2);
+  // a plain failure (no network): a minute
+  leaf.fetch = async () => { calls++; throw new Error('offline'); };
+  await leaf.refresh(true);
+  assert.ok(leaf.retryAt - Date.now() <= 60_000 && leaf.retryAt - Date.now() > 50_000);
+  await leaf.refresh();
+  assert.equal(calls, 3, 'not asked again within the minute');
+});
