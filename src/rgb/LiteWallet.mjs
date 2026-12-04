@@ -534,8 +534,32 @@ export class LiteWallet {
    * move. `all`: everything else, the small empty RGB outputs too (the engine drains them, tokens stay).
    * @returns {Promise<string>} txid
    */
-  async sendBtcOut({ address, sats = 0, all = false, feeRate }) {
+  /**
+   * Outputs that hold launchpad NFTs (`protect`: 'txid:vout', from the launchpad) which this wallet sees as empty: it
+   * lost their NFT's data, so a sweep (Move everything, freeing spare outputs) would spend them as bitcoin and
+   * destroy the NFT. Returns those outpoints ([] when none).
+   */
+  burnRisk(protect) {
+    const want = new Set([].concat(protect || []).map((x) => String(x).toLowerCase()));
+    if (!want.size) return [];
+    let unspents = [];
+    try { unspents = plain(this.wallet.listUnspents(false)) || []; } catch { return []; }
+    return unspents
+      .filter((u) => !(u.rgbAllocations || []).length)
+      .map((u) => `${String(u.utxo?.outpoint?.txid || '').toLowerCase()}:${Number(u.utxo?.outpoint?.vout)}`)
+      .filter((o) => want.has(o));
+  }
+  /** Stop a sweep that would spend NFT outputs this wallet can't see (see burnRisk). */
+  guardSweep(protect) {
+    const risk = this.burnRisk(protect);
+    if (risk.length) {
+      throw new Error(`MASKED stopped this: ${risk.length === 1 ? 'one of your RGB outputs holds an NFT' : `${risk.length} of your RGB outputs hold NFTs`} minted on the launchpad that this wallet can't see right now. Spending ${risk.length === 1 ? 'it' : 'them'} as bitcoin would destroy ${risk.length === 1 ? 'the NFT' : 'the NFTs'}. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.`);
+    }
+  }
+
+  async sendBtcOut({ address, sats = 0, all = false, feeRate, protect = null }) {
     const online = this.requireOnline();
+    if (all) this.guardSweep(protect);
     const rate = BigInt(Math.max(1, Math.round(Number(feeRate) || 1)));
     let txid;
     if (all) txid = await this.wallet.drainToEnd(online, this.sign(await this.wallet.drainToBegin(online, String(address), false, rate)));
@@ -565,9 +589,10 @@ export class LiteWallet {
    * into `parts` plain coins (several buys can go one after another). Outputs holding tokens never move.
    * @returns {Promise<{ txid: string, freed: number, sats: number }>}
    */
-  /** @param {{ keep?: number, parts?: number, feeRate?: number }} [o] */
-  async freeSpare({ keep = RGB_KEEP_SPARE, parts = 4, feeRate = 1 } = {}) {
+  /** @param {{ keep?: number, parts?: number, feeRate?: number, protect?: string[]|null }} [o] */
+  async freeSpare({ keep = RGB_KEEP_SPARE, parts = 4, feeRate = 1, protect = null } = {}) {
     if (!this.canFreeSpare) throw new Error('This RGB engine can\'t free spare outputs yet. Update MASKED.');
+    this.guardSweep(protect);
     const online = this.requireOnline();
     // invoices of this wallet no transaction pays (moves that never went out): given up first, they hold nothing
     const cancelled = await this.cancelUnpaidReceives();

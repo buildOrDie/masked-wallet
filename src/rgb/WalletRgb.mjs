@@ -918,6 +918,24 @@ export class WalletRgb {
   async forget() { /* nothing kept outside the vault any more */ }
 
   /** This phrase's Public addresses the launchpad files mints under: its accounts, and the first ten in any case. */
+  /**
+   * Before a sweep (Move everything, freeing spare outputs): the outputs the launchpad's claims minted NFTs onto for
+   * this wallet's addresses, so none is spent as bitcoin even when this wallet lost the NFT's data. [] where there is
+   * no launchpad (Utexo); throws when the launchpad can't be asked (better no sweep than a burnt NFT).
+   */
+  async protectedOutputs({ fetchFn = fetch } = {}) {
+    const base = LAUNCHPADS[this.profile.id];
+    if (!base) return [];
+    const addrs = this.myAddresses(), out = [];
+    for (let i = 0; i < addrs.length; i += 30) {
+      const q = addrs.slice(i, i + 30).map((a) => `address=${encodeURIComponent(a)}`).join('&');
+      let j = null;
+      try { const r = await fetchFn(`${base}/api/claim-outputs?${q}`); if (r.ok) j = await r.json(); } catch { /* below */ }
+      if (!j || !Array.isArray(j.outputs)) throw new Error('MASKED couldn\'t check with the launchpad which of your RGB outputs hold NFTs, so it stopped before moving anything. Check your connection (a VPN may help), then try again.');
+      out.push(...j.outputs);
+    }
+    return out;
+  }
   myAddresses() {
     const keys = this.app.account?.keys, net = this.app.state.net;
     if (!keys?.mnemonic) return [];
@@ -1239,7 +1257,8 @@ export class WalletRgb {
         }
         return this.run(async () => {
           this.message = 'Moving…'; app.render();
-          const txid = await this.service.sendBtcOut({ address: to, sats, all, fee: this.fee() });
+          const protect = all ? await this.protectedOutputs() : null;
+          const txid = await this.service.sendBtcOut({ address: to, sats, all, fee: this.fee(), protect });
           this.withdraw = null;
           await this.refresh();
           app.toast(all ? `Moved your RGB balance to your Bitcoin balance (${String(txid).slice(0, 10)}…). It shows after one block.` : `Moved ${sats.toLocaleString('en-US')} sats to your Bitcoin balance (${String(txid).slice(0, 10)}…). It shows after one block.`, 6000);
@@ -1615,7 +1634,7 @@ export class WalletRgb {
         await this.refresh().catch(() => {});
       });
       case 'freeSpare': return this.run(async () => {
-        const r = await this.service.freeSpare({ fee: this.fee() });
+        const r = await this.service.freeSpare({ fee: this.fee(), protect: await this.protectedOutputs() });
         app.toast([r.freed ? `${r.freed} spare RGB outputs freed: ${r.sats.toLocaleString('en-US')} sats back as bitcoin for buys after one confirmation.` : '', r.cancelled ? `${r.cancelled} unused invoices given up.` : ''].filter(Boolean).join(' '));
         await this.refresh().catch(() => {});
         this.outputs = this.withoutDropped(await this.service.outputsReport().catch(() => this.outputs));

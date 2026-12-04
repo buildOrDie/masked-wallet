@@ -523,13 +523,14 @@ test('RGB balance: move bitcoin back to the Bitcoin balance (an amount, or every
   const sent = [];
   Object.assign(app.rgb.service, { sendBtcOut: async (o) => { sent.push(o); return 'cd'.repeat(32); }, snapshot: async () => app.rgb.data });
   app.rgb.refresh = async () => {};
+  app.rgb.protectedOutputs = async () => ['ef'.repeat(32) + ':3']; // the launchpad's NFT outputs: passed on for everything
   const input = { value: '25,000' };
   globalThis.document = { getElementById: (id) => (id === 'rgbWdAmt' ? input : null) };
   try {
     await app.rgb.action('withdraw');
     assert.match(app.ui.views.home.render(), /40,000 free to move/);
     await app.rgb.action('withdrawGo');
-    assert.deepEqual(sent[0], { address: app.account.pubAddr(), sats: 25000, all: false, fee: '1' });
+    assert.deepEqual(sent[0], { address: app.account.pubAddr(), sats: 25000, all: false, fee: '1', protect: null });
     assert.equal(app.rgb.withdraw, null, 'the form closes once sent');
     // more than is free: refused, nothing sent
     input.value = '50000'; await app.rgb.action('withdraw'); await app.rgb.action('withdrawGo');
@@ -540,7 +541,7 @@ test('RGB balance: move bitcoin back to the Bitcoin balance (an amount, or every
     assert.equal(sent.length, 1); assert.match(app.rgb.message, /open RGB invoice/);
     app.rgb.invoiceStatus = () => ({ key: 'paid' });
     await app.rgb.action('withdrawGo', 'all');
-    assert.deepEqual(sent[1], { address: app.account.pubAddr(), sats: 0, all: true, fee: '1' });
+    assert.deepEqual(sent[1], { address: app.account.pubAddr(), sats: 0, all: true, fee: '1', protect: ['ef'.repeat(32) + ':3'] });
   } finally { delete globalThis.document; }
 });
 

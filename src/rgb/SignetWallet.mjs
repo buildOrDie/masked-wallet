@@ -293,7 +293,7 @@ export class SignetWallet {
   }
   /** Free spare RGB outputs back to bitcoin, keeping a few (see LiteWallet.freeSpare). */
   /** @param {{ keep?: number, parts?: number, fee?: any }} [o] */
-  freeSpare({ keep = undefined, parts = undefined, fee = undefined } = {}) { return this.mutate((w) => w.freeSpare({ keep, parts, feeRate: testFee(fee) })); }
+  freeSpare({ keep = undefined, parts = undefined, fee = undefined, protect = null } = {}) { return this.mutate((w) => w.freeSpare({ keep, parts, feeRate: testFee(fee), protect })); }
   /** Everything this RGB wallet holds, output by output (see LiteWallet.outputsReport). */
   outputsReport() { return this.exclusive(() => this.requireWallet().outputsReport(this.instantStore())); }
   /** Give up a transfer that never went out, freeing the outputs it held (see LiteWallet.releaseLock). */
@@ -303,7 +303,7 @@ export class SignetWallet {
   /** Outputs this wallet counts that the chain shows spent; `fix` marks them spent (see LiteWallet.repairFromChain). */
   repairFromChain(o = {}) { return this.mutate((w) => w.repairFromChain(o)); }
   /** Bitcoin from the RGB balance to an address; tokens stay (see LiteWallet.sendBtcOut). */
-  sendBtcOut({ address, sats, all, fee }) { return this.mutate(wallet => wallet.sendBtcOut({ address, sats, all, feeRate: testFee(fee) })); }
+  sendBtcOut({ address, sats, all, fee, protect = null }) { return this.mutate(wallet => wallet.sendBtcOut({ address, sats, all, feeRate: testFee(fee), protect })); }
   createUtxos(fee) { return this.mutate(wallet => wallet.createUtxos({ upTo: true, num: 4, size: RGB_UTXO_SATS, feeRate: testFee(fee) })); }
   /** Issue a new test asset (NIA) to this wallet. Needs prepared RGB outputs. */
   issue(fields) {

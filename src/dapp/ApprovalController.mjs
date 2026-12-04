@@ -705,7 +705,7 @@ export class ApprovalController {
       case 'rgbFreeSpare': return this.rgbBusy(async () => {
         prepared(''); const r = app.rgb;
         await this.rgbBackedUp(r);
-        const out = await r.service.freeSpare({ fee: rgbRate(a.params, r) });
+        const out = await r.service.freeSpare({ fee: rgbRate(a.params, r), protect: r.protectedOutputs ? await r.protectedOutputs() : null });
         await r.refresh().catch(() => {});
         await this.rgbBackedUp(r).catch(() => {});
         return out;
