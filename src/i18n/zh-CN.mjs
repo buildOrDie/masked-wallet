@@ -1226,6 +1226,14 @@ export const ZH_CN = {
   "If these tokens share an output with others, MASKED first moves them to an output of their own: one transaction (network fee about {0}), and the listing goes live after it confirms, about 10 minutes, the next time MASKED is open.": "如果这些代币和其他代币在同一个输出上，MASKED 会先把它们移到单独的输出：一笔交易（网络费约 {0}），确认后（约 10 分钟）在下次打开 MASKED 时挂单生效。",
   "Cancelling later also takes one transaction: MASKED moves the tokens so the signature can't be used.": "之后取消也需要一笔交易：MASKED 会移动代币，让签名失效。",
   "Your tokens were already moved to an output of their own for this listing. MASKED checks they arrived and signs it: no new transaction.": "你的代币已为这个挂单移到单独的输出。MASKED 会确认它们已到账并签名：不需要新交易。",
+  // the same for an NFT, and with a royalty (2.32.25)
+  "Load the latest RGB from the other copy and try again": "载入另一个副本的最新 RGB 后重试",
+  "the price": "挂单价格",
+  "MASKED signs this sale once. Anyone can then buy it at this exact price, even while your computer is off: the signature is only valid if the transaction pays you {0}. The buyer pays the royalty to the collection in the same transaction.": "MASKED 只为这笔出售签名一次。之后任何人都能按这个价格买下，即使你的电脑关着：只有交易付给你 {0} 时，签名才有效。买家在同一笔交易中向合集支付版税。",
+  "If this NFT shares an output with others, MASKED first moves it to an output of its own: one transaction (network fee about {0}), and the listing goes live after it confirms, about 10 minutes, the next time MASKED is open.": "如果这个 NFT 和其他资产在同一个输出上，MASKED 会先把它移到单独的输出：一笔交易（网络费约 {0}），确认后（约 10 分钟）在下次打开 MASKED 时挂单生效。",
+  "Cancelling later also takes one transaction: MASKED moves the NFT so the signature can't be used.": "之后取消也需要一笔交易：MASKED 会移动这个 NFT，让签名失效。",
+  "Your NFT was already moved to an output of its own for this listing. MASKED checks it arrived and signs it: no new transaction.": "你的 NFT 已为这个挂单移到单独的输出。MASKED 会确认它已到账并签名：不需要新交易。",
+  "Not that much of this token is settled and free in this wallet yet. Wait for incoming transfers to settle, or list less.": "这个钱包中已确认且空闲的这种代币还没有那么多。请等待收到的转账确认，或减少挂单数量。",
   // ---- RGB: buying several Instant listings at once (a sweep) ----
   "Buy several listings": "购买多个挂单",
   "Buy all": "全部购买",
