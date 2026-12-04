@@ -3,6 +3,12 @@
 import { ESPLORA } from '../bitcoin/networks.mjs';
 import { timedFetch } from './http.mjs';
 
+// What never changes, kept in memory and never asked twice: a block by its hash (and its pages), a transaction's raw bytes
+const FOREVER = /^(block\/[0-9a-f]{64}(\/(txs(\/\d+)?|txids|raw|header|txid\/\d+))?|tx\/[0-9a-f]{64}\/(hex|raw))$/;
+const KEEP_BYTES = 32 * 1024 * 1024;
+/** MASKED's own servers (its block-data cache): used first for everything while they answer. */
+export const isOwn = (base) => /(^|\.)maskedwallet\.com$/.test(EsploraPool.hostOf(base));
+
 /** How many block pages are fetched at once while scanning: halves on 429, grows back slowly. */
 export class ScanLimiter {
   constructor() { this.conc = 8; this.ok = 0; this.busy = 0; }
@@ -29,6 +35,22 @@ export class EsploraPool {
     this.roundRobin = 0;
     this.active = null;       // the server that answered last
     this.limiter = new ScanLimiter();
+    this.kept = new Map(); this.keptBytes = 0; // FOREVER answers: { body, type }, oldest first
+  }
+
+  keepGet(path) {
+    const v = this.kept.get(path);
+    if (!v) return null;
+    this.kept.delete(path); this.kept.set(path, v); // most recent last
+    return new Response(v.body.slice(0), { status: 200, headers: { 'content-type': v.type } });
+  }
+  async keepPut(path, r) {
+    try {
+      const body = await r.clone().arrayBuffer();
+      if (body.byteLength > KEEP_BYTES / 8) return;
+      this.kept.set(path, { body, type: r.headers.get('content-type') || 'application/octet-stream' }); this.keptBytes += body.byteLength;
+      for (const [k, v] of this.kept) { if (this.keptBytes <= KEEP_BYTES) break; this.kept.delete(k); this.keptBytes -= v.body.byteLength; }
+    } catch { /* not kept */ }
   }
 
   static hostOf(base) { try { return new URL(base).host; } catch { return base; } }
@@ -52,6 +74,14 @@ export class EsploraPool {
 
   /** Send `path` to the servers in turn until one answers. */
   async request(path, init) {
+    const forever = FOREVER.test(path) && !(init?.method && init.method !== 'GET');
+    if (forever) { const k = this.keepGet(path); if (k) return k; }
+    const r = await this.requestServers(path, init);
+    if (forever && r.status === 200) await this.keepPut(path, r);
+    return r;
+  }
+
+  async requestServers(path, init) {
     const list = this.list();
     // every server is resting: wait for the first one to come back (max 15 s) instead of failing
     if (list.every((b) => this.isResting(b)) && list.some((b) => this.strikes.get(b))) {
@@ -61,7 +91,9 @@ export class EsploraPool {
     let order = [...list].sort((a, b) => Number(this.isResting(a)) - Number(this.isResting(b)));
     // block data is public and identical everywhere: spread it over all servers to double the speed
     // (not when the person set their own server: it is used for everything while it answers)
-    if (/^block(-height)?\//.test(path) && !(this.custom() && !this.isResting(list[0]))) {
+    // (nor while MASKED's own cache answers: it serves blocks to everyone from one copy, so it goes first)
+    const ownUp = order.some((b) => isOwn(b) && !this.isResting(b));
+    if (/^block(-height)?\//.test(path) && !(this.custom() && !this.isResting(list[0])) && !ownUp) {
       const up = order.filter((b) => !this.isResting(b));
       if (up.length > 1) { const k = this.roundRobin++ % up.length; order = [...up.slice(k), ...up.slice(0, k), ...order.filter((b) => this.isResting(b))]; }
     }
@@ -86,6 +118,8 @@ export class EsploraPool {
           if (r.status === 429) this.limiter.onRateLimit();
           continue;
         }
+        // MASKED's cache doesn't handle this path or method: the next server does
+        if (isOwn(base) && r.headers?.get?.('x-not-served')) { last = r; continue; }
         // your own electrs has no mempool.space extras (v1/fees…): ask the next server instead of failing
         if (r.status === 404 && /^v1\//.test(path) && !/mempool\.space/.test(base)) { last = r; continue; }
         this.strikes.delete(base);

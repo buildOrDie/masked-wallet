@@ -32,11 +32,11 @@ test('your server down (502): the public servers take over, and block pages are 
   mineDown = false;
 });
 
-test('without your own server, block pages are still spread over the public servers', async () => {
+test('without your own server, block pages go to MASKED\'s own server first (2.32.25: no per-IP limit there)', async () => {
   const pool = new EsploraPool({ net: () => 'signet', store: { get: () => '' } });
   hit.length = 0;
   for (let i = 0; i < 6; i++) await pool.request(`block/b${i}/txs/0`);
-  assert.ok(new Set(hit.map((u) => new URL(u).host)).size > 1);
+  assert.deepEqual([...new Set(hit.map((u) => new URL(u).host))], ['signet-api.maskedwallet.com']);
 });
 
 

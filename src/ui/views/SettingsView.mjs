@@ -142,7 +142,7 @@ export class SettingsView extends View {
       <div class="row"><button class="btn primary sm" id="btnScanSave">Save</button>${scanUrl ? '<button class="btn ghost sm" id="btnScanOff">Turn off</button>' : ''}${def && scanUrl !== def ? '<button class="btn ghost sm" id="btnScanDefault">Use MASKED default</button>' : ''}</div>
       ${this.statusLine('scansrv')}
       <p class="muted small">A scan server sends public data for each block, and your wallet does the private check itself. Your scan key never leaves this browser.${app.scanner.fast ? ' Fast crypto (WebAssembly) is on.' : ''}</p>
-      <p class="muted small">MASKED uses ${ESPLORA[state.net].map(EsploraPool.hostOf).join(' and ')}, and switches automatically if one is busy. Add your own server (for example mempool or electrs, ending in <span class="mono">/api</span>) for speed and privacy. Saved per network.</p>
+      <p class="muted small">MASKED uses ${ESPLORA[state.net].map(EsploraPool.hostOf).join(', ').replace(/, ([^,]*)$/, ' and $1')}, and switches automatically if one is busy. Add your own server (for example mempool or electrs, ending in <span class="mono">/api</span>) for speed and privacy. Saved per network.</p>
     </div>
   </section>`;
   }

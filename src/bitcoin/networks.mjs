@@ -7,7 +7,9 @@ export const NETWORKS = {
 
 /** Blockchain servers (Esplora API), in order of preference. */
 export const ESPLORA = {
-  main: ['https://mempool.space/api/', 'https://blockstream.info/api/'],
+  // MASKED's block-data cache first (2.32.25): what never changes is fetched once for everyone, so wallets don't each hit
+  // mempool.space's per-IP limits; mempool.space and blockstream.info when it doesn't answer
+  main: ['https://scan.maskedwallet.com/esplora/api/', 'https://mempool.space/api/', 'https://blockstream.info/api/'],
   // memproxy.inscribe.dev answers with CORS headers, so it needs no extra permission
   // memproxy.inscribe.dev last: it was seen behind the chain (RGB transfers "waiting for a block" for days)
   signet: ['https://signet-api.maskedwallet.com/api/', 'https://mempool.space/signet/api/', 'https://blockstream.info/signet/api/', 'https://memproxy.inscribe.dev/signet/api/'],
