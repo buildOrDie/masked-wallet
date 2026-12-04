@@ -1530,6 +1530,7 @@ export const ZH_CN = {
   "Split": "拆分",
   "An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).": "在市场上买一个 NFT 大约需要一个 16,000 sats 的币（价格、手续费和它的输出）。",
   "Splitting…": "正在拆分…",
+  "Network fee: {0} sat/vB (your wallet's fee choice on Send, normal unless you changed it).": "网络费用：{0} sat/vB（使用你在「发送」里选的费用，没改过就是普通档）。",
   "Split your RGB balance into {0} coins ({1}…). Ready for {2} purchases after one block.": "已把你的 RGB 余额拆分成 {0} 个币（{1}…）。一个区块后可以进行 {2} 次购买。",
   "Getting your RGB balance ready to split (one small transaction). Press Split for buying again after one block.": "正在为拆分做准备（一笔小交易）。请在一个区块后再点一次「拆分以便购买」。",
   // never burning a launchpad NFT in a sweep (2.32.26)

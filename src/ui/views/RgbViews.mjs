@@ -199,7 +199,8 @@ export class RgbHome {
         <p class="small">Splits your RGB balance into several coins of about the same size, so you can buy several NFTs in one go. One transaction (a small network fee), ready after one block.</p>
         <label class="field"><span class="lbl">Number of coins · ${free.settled.toLocaleString('en-US')} sats to split</span><select id="rgbSplitN">${[2, 3, 4, 5, 6, 8].map((k) => `<option value="${k}" ${k === best ? 'selected' : ''}>${k} coins · about ${Math.floor(free.settled / k).toLocaleString('en-US')} sats each</option>`).join('')}</select></label>
         <div class="row-btns"><button class="btn primary" data-rgb="splitGo" ${r.busy ? 'disabled' : ''}>Split</button><button class="btn ghost" data-rgb="splitClose">Cancel</button></div>
-        <p class="muted small">An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).</p>${msg(r)}</div>` : '';
+        <p class="muted small">An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).</p>
+        <p class="muted small">Network fee: ${r.fee()} sat/vB (your wallet's fee choice on Send, normal unless you changed it).</p>${msg(r)}</div>` : '';
     const feeRow = `<div class="tok-line rgb-fee">${btcLogo}
         <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying RGB tokens and network fees</span></span>
         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>

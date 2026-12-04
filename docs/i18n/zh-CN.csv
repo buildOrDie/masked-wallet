@@ -1469,6 +1469,7 @@ screen,English,中文,reviewed,note
 "2.32.8: RGB wallet screen, Home RGB card","Split","拆分","no",""
 "2.32.8: RGB wallet screen, Home RGB card","An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).","在市场上买一个 NFT 大约需要一个 16,000 sats 的币（价格、手续费和它的输出）。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Splitting…","正在拆分…","no",""
+"2.32.8: RGB wallet screen, Home RGB card","Network fee: {0} sat/vB (your wallet's fee choice on Send, normal unless you changed it).","网络费用：{0} sat/vB（使用你在「发送」里选的费用，没改过就是普通档）。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Split your RGB balance into {0} coins ({1}…). Ready for {2} purchases after one block.","已把你的 RGB 余额拆分成 {0} 个币（{1}…）。一个区块后可以进行 {2} 次购买。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","Getting your RGB balance ready to split (one small transaction). Press Split for buying again after one block.","正在为拆分做准备（一笔小交易）。请在一个区块后再点一次「拆分以便购买」。","no",""
 "2.32.8: RGB wallet screen, Home RGB card","MASKED stopped this: one of your RGB outputs holds an NFT minted on the launchpad that this wallet can't see right now. Spending it as bitcoin would destroy the NFT. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.","MASKED 已阻止：你有一个 RGB 输出上有发射台铸造的 NFT，但这个钱包现在看不到它。把它当比特币花掉会毁掉这个 NFT。请先运行 设置 → RGB → 找回缺少的 NFT。如果现在要转比特币，请转一个金额，不要全部转出。","no",""
