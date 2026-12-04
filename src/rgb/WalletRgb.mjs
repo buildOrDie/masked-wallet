@@ -1023,6 +1023,17 @@ export class WalletRgb {
    * After a load replaced this browser's RGB: NFTs only the replaced state had (minted or bought in this copy) are
    * added back, so a load never takes NFTs away. Quiet: a failure leaves the load as it was. Returns a note for the toast.
    */
+  /**
+   * 2.32.31: the NFTs this browser holds that a backup about to replace its RGB doesn't know. Loading it would hide
+   * them (a purchase or mint only this copy made: the other copy never saw it), so MASKED says so first.
+   * [] when nothing would be lost or it can't tell.
+   */
+  async nftsMissingFrom(backup) {
+    const ids = await this.service?.nftIdsIn?.(backup).catch(() => null);
+    if (!Array.isArray(ids)) return [];
+    const has = new Set(ids);
+    return this.nfts().filter((a) => !has.has(a.assetId)).map((a) => ({ assetId: a.assetId, name: String(a.name || a.ticker || a.assetId.slice(0, 14)) }));
+  }
   async keepReplacedNfts() {
     try {
       const replaced = this.service?.beforeLoad?.(0);
@@ -1510,6 +1521,12 @@ export class WalletRgb {
       case 'cloudLoad': return this.run(async () => {
         const found = await this.cloudFind();
         if (!found) throw new Error('No RGB cloud backup was found.');
+        // the other copy doesn't have some of this browser's NFTs: say which, before anything is replaced
+        if (arg !== 'anyway') {
+          const lose = await this.nftsMissingFrom(found.backup);
+          if (lose.length) { this.loadLoses = { list: lose, then: 'cloudLoad' }; return; }
+        }
+        this.loadLoses = null;
         await this.close();
         this.phase = 'opening'; app.render();
         await this.open(await this.walletKey(), found.backup, { replace: true });
@@ -1528,7 +1545,7 @@ export class WalletRgb {
       case 'cloudVersionsClose': this.cloudVersions = null; this.cloudPick = 0; return app.render();
       // first tap: what loading an earlier backup does, and the version picked; the second tap loads it
       case 'cloudLoadVersion': this.cloudPick = Number(arg) || 0; return app.render();
-      case 'cloudPickCancel': this.cloudPick = 0; return app.render();
+      case 'cloudPickCancel': this.cloudPick = 0; this.loadLoses = null; return app.render();
       // a state this browser had before a load: back again (the state it replaces is kept in turn)
       case 'undoLoad': return this.run(async () => {
         const backup = this.service?.beforeLoad?.(arg);
@@ -1550,6 +1567,11 @@ export class WalletRgb {
         if (!body) throw new Error('That backup version isn\'t kept any more.');
         // an earlier version on purpose: no "newer than this browser" rule
         const backup = await openCloud(keys, body, 0);
+        if (arg !== 'anyway') {
+          const lose = await this.nftsMissingFrom(backup);
+          if (lose.length) { this.cloudPick = pick; this.loadLoses = { list: lose, then: 'cloudLoadVersionYes' }; return; }
+        }
+        this.loadLoses = null;
         await this.close();
         this.phase = 'opening'; app.render();
         await this.open(await this.walletKey(), backup, { replace: true });
@@ -1659,7 +1681,8 @@ export class WalletRgb {
         await this.refresh().catch(() => {});
         this.outputs = this.withoutDropped(await this.service.outputsReport().catch(() => this.outputs));
       });
-      case 'cloudReplace': return this.run(async () => { if (await this.cloudSave({ replace: true })) app.toast('This browser\'s RGB state is now the cloud backup'); });
+      case 'loadLosesClose': this.loadLoses = null; this.cloudPick = 0; return app.render();
+      case 'cloudReplace': return this.run(async () => { this.loadLoses = null; if (await this.cloudSave({ replace: true })) app.toast('This browser\'s RGB state is now the cloud backup'); });
       case 'betaOff': return this.run(async () => { await this.close(); try { localStorage.setItem(RGB_BETA_KEY, '0'); } catch { /* */ } app.toast('RGB beta is off. Your RGB wallet stays saved in this browser.'); });
       default: return undefined;
     }

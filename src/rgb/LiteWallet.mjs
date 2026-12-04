@@ -3018,6 +3018,12 @@ export class LiteWallet {
     const media = (Array.isArray(r.media) ? r.media : []).map(([, b]) => { try { return unb64(String(b)); } catch { return null; } }).filter(Boolean);
     return this.adoptMissingUda(nfts.map((n) => ({ assetId: n?.assetId, name: n?.name, contract: () => hex.decode(String(n.consignment)) })), media);
   }
+  /** The NFTs (asset IDs) an RGB backup knows, read only; null when this engine can't tell (2.32.31). */
+  udaIdsIn(bytes, password) {
+    if (!this.canRecoverNfts) return null;
+    const r = this.lib.WasmWallet.udaGenesesInBackup(bytes, password);
+    return (Array.isArray(r?.nfts) ? r.nfts : []).map((n) => String(n?.assetId || '')).filter(Boolean);
+  }
   /**
    * The contracts of the NFTs this wallet holds on the output they were minted to (read out of its own state), for
    * the contract vault: [{ kind, assetId, name, txid, vout, genesis (base64), files: [base64] }]. Each NFT's files

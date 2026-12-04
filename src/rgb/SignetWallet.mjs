@@ -178,6 +178,18 @@ export class SignetWallet {
     }
     return { added: [...added.values()], waiting: [...waiting.values()], read, failed };
   }
+  /**
+   * The NFTs an encrypted backup (as `open` takes it) knows, without loading it: before a load replaces this wallet's
+   * state, MASKED checks the backup has every NFT this wallet holds. null: can't tell (older engine, unreadable).
+   */
+  async nftIdsIn(env) {
+    try {
+      const payload = await decryptRgb(env, this.password, this.profile.id);
+      if (typeof payload.rgbBackup !== 'string') return null;
+      const bytes = unb64(payload.rgbBackup);
+      return await this.exclusive(async () => { const w = this.requireWallet(); return w.udaIdsIn ? w.udaIdsIn(bytes, this.password) : null; });
+    } catch { return null; }
+  }
   /** NFTs whose contracts the launchpad kept for this wallet's addresses: taken in when this wallet lacks them. */
   recoverFromLaunchpad(nfts) { return this.mutate((w) => w.recoverUdaFromContracts(nfts)); }
   /** NFTs from the wallet's contract vault: taken in when this wallet lacks them (the same as the launchpad's). */

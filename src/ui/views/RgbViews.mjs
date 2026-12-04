@@ -675,6 +675,7 @@ export class RgbSettings {
     if (!list) return `<button class="btn ghost wide" data-rgb="cloudList" ${r.busy ? 'disabled' : ''}>Earlier backups</button>`;
     if (!list.length) return undoBox;
     const pick = list.find((v) => Number(v.version) === Number(r.cloudPick));
+    if (pick && r.loadLoses) return RgbSettings.loadLoses(r);
     if (pick) {
       return `<div class="cloud-box rgb-ask"><b>Load backup #${Number(pick.version)} from ${esc(when(pick.at))}?</b>
       <p class="muted small">This browser's RGB becomes exactly what it was then. Tokens received, sent, listed or sold after that time aren't in it: a receive made after it can't be finished from it, and outputs sold since then are counted again until you check RGB against the chain.</p>
@@ -686,6 +687,18 @@ export class RgbSettings {
       <p class="muted small">Load one only if this browser's RGB is wrong, for example after another copy of this wallet saved over it. Newest first.</p>
       <div class="cloud-list">${list.map((v) => `<button class="btn ghost wide" data-rgb="cloudLoadVersion" data-rgb-arg="${Number(v.version)}" ${r.busy || Number(v.version) === r.cloudVersion ? 'disabled' : ''}>#${Number(v.version)} · ${esc(when(v.at))}${Number(v.version) === r.cloudVersion ? ' · this browser' : ''}</button>`).join('')}</div>
       <button class="btn ghost wide" data-rgb="cloudVersionsClose">Close</button></div>${undoBox}`;
+  }
+  /** 2.32.31: a load would hide NFTs this browser holds (the backup doesn't know them): say which, before it happens. */
+  static loadLoses(r) {
+    const l = r.loadLoses;
+    if (!l?.list?.length) return '';
+    const names = l.list.map((a) => esc(a.name)).join(', ');
+    return `<div class="cloud-box rgb-ask" role="alert"><b>${l.list.length === 1 ? 'That backup doesn\'t have 1 of your NFTs' : `That backup doesn't have ${l.list.length} of your NFTs`}</b>
+      <p class="small">${names}</p>
+      <p class="muted small">This browser holds ${l.list.length === 1 ? 'it' : 'them'}, but the backup you're loading was saved by a copy that never saw ${l.list.length === 1 ? 'it' : 'them'}. Loading it would take ${l.list.length === 1 ? 'it' : 'them'} out of this wallet. Keep this browser's RGB and make it the backup instead, and stop using MASKED in the other browser or computer.</p>
+      <button class="btn primary wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Keep this browser's RGB</button>
+      <button class="btn ghost wide" data-rgb="${l.then}" data-rgb-arg="anyway" ${r.busy ? 'disabled' : ''}>Load anyway</button>
+      <button class="btn ghost wide" data-rgb="loadLosesClose">Not now</button></div>`;
   }
   /** Recover missing NFTs: NFTs a load or another copy of the wallet took out, added back from backups that have them. */
   static recover(r) {
@@ -736,8 +749,8 @@ export class RgbSettings {
     return `<div class="cloud-box"><div class="cloud-h"><b>Cloud backup (encrypted)</b><span class="small ${r.cloud.error ? 'warn' : 'muted'}">${state}</span></div>
       <p class="muted small">Saved after every RGB change. It's encrypted in this browser with keys from your recovery phrase, then signed, so MASKED's server only stores data it can't read or change. A new browser with the same phrase restores it when you turn on RGB.</p>
       ${r.cloud.error ? `<p class="msg warn" role="status">${esc(r.cloud.error)}</p>
-        ${r.cloud.conflict ? `<p class="muted small">Another copy of MASKED with this recovery phrase (another browser or profile, a second MASKED extension, or the phone app) saved newer RGB data. Moving tokens is paused here until this is settled. Usually the other copy is the up-to-date one: load its backup here. Only if this copy has your latest RGB tokens, make it the backup instead.</p>
-          <button class="btn primary wide" data-rgb="cloudLoad" ${r.busy ? 'disabled' : ''}>Load the newer backup</button>
+        ${r.cloud.conflict ? `<p class="muted small">Another copy of MASKED with this recovery phrase (another browser or profile, a second MASKED extension, or the phone app) saved newer RGB data. Moving tokens is paused here until this is settled. Usually the other copy is the up-to-date one: load its backup here. Only if this copy has your latest RGB tokens, make it the backup instead. MASKED checks first that the newer backup has every NFT this browser holds.</p>
+          ${r.loadLoses ? RgbSettings.loadLoses(r) : `<button class="btn primary wide" data-rgb="cloudLoad" ${r.busy ? 'disabled' : ''}>Load the newer backup</button>`}
           <button class="btn ghost wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Use this browser's RGB as the backup</button>`
           : `<button class="btn ghost wide" data-rgb="cloudRetry" ${r.busy ? 'disabled' : ''}>Try again</button>`}` : ''}
       ${RgbSettings.cloudVersions(r)}
