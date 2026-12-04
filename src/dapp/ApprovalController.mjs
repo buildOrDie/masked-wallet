@@ -34,6 +34,21 @@ export function topUpFor(r, cost) {
   const have = Number(f.settled || 0) + Number(f.pending || 0);
   return have >= cost + TOP_UP_MARGIN ? null : { sats: cost + TOP_UP_MARGIN, have };
 }
+/**
+ * Several purchases one after another (an NFT sweep): how many the RGB balance pays for right now, in order. Confirmed
+ * bitcoin counts; bitcoin still pending doesn't (bitcoin just added can't pay until its block). `each`: the price of
+ * each, `extra`: what each purchase adds (its network fee and seal). null when they're all covered or it can't tell.
+ * @returns {{ k: number, n: number, ready: number, pending: number, missing: number } | null}
+ */
+export function readyFor(r, prices, extra) {
+  if (!extra || !r.freeBtc) return null;
+  const f = r.freeBtc(), ready = Number(f.settled || 0), pending = Number(f.pending || 0);
+  let left = ready, k = 0;
+  for (const p of prices) { if (left < p + extra) break; left -= p + extra; k++; }
+  if (k >= prices.length) return null;
+  const all = prices.reduce((t, p) => t + p + extra, 0);
+  return { k, n: prices.length, ready, pending, missing: Math.max(0, all - ready) + TOP_UP_MARGIN };
+}
 /** The engine's "needs N sats" for a purchase, as a number (0 when the text says something else). */
 export function shortfallOf(text) {
   const m = /RGB wallet needs (?:about |one bitcoin output over |one confirmed bitcoin output over )?([\d,]+) sats/i.exec(String(text || ''));
@@ -375,7 +390,7 @@ export class ApprovalController {
         const fee = sizes.reduce((t, k) => t + Math.ceil(rate * (k >= 2 ? combinedBuyVbytes(k) : instantBuyVbytes(1, true))), 0), seal = INSTANT_SEAL_SATS * sizes.length;
         const oneByOne = Math.ceil(rate * instantBuyVbytes(1, true)) * items.length;
         const shown = P.nft ? `${items.length} NFT${items.length === 1 ? '' : 's'}` : asset ? `${r.amount(asset, total)} ${asset.ticker}` : `${total.toLocaleString('en-US')} units`;
-        return { ...(P.nft ? { nft: true, each: items.map((x) => ({ name: x.nft?.name || '', price: Number(x.offer.priceSats) })) } : {}), asset, assetId: first.assetId, shown, price, newToken: !asset && !P.nft, fee, rate, vb, seal, n: items.length, txs: sizes.length, combined, saved: combined ? Math.max(0, oneByOne + INSTANT_SEAL_SATS * items.length - fee - seal) : 0, lo: Math.min(...units), hi: Math.max(...units), topUp: topUpFor(r, price + fee + seal) };
+        return { ...(P.nft ? { nft: true, each: items.map((x) => ({ name: x.nft?.name || '', price: Number(x.offer.priceSats) })) } : {}), asset, assetId: first.assetId, shown, price, newToken: !asset && !P.nft, fee, rate, vb, seal, n: items.length, txs: sizes.length, combined, saved: combined ? Math.max(0, oneByOne + INSTANT_SEAL_SATS * items.length - fee - seal) : 0, lo: Math.min(...units), hi: Math.max(...units), topUp: topUpFor(r, price + fee + seal), ready: readyFor(r, items.map((x) => Number(x.offer.priceSats)), combined ? 0 : Math.ceil(rate * instantBuyVbytes(1, true)) + INSTANT_SEAL_SATS) };
       }
       const o = P.offer || {};
       const net = r.isMain ? 'mainnet' : 'signet';

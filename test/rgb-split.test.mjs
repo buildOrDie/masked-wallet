@@ -33,3 +33,19 @@ test('split: no spare output, or a launchpad NFT this wallet can\'t see: stopped
   await assert.rejects(l2.splitCoins({ parts: 3, protect: [`${T}:3`] }), /would destroy the NFT/);
   assert.deepEqual([...calls, ...c2], []);
 });
+
+test('buying several: the screen says before buying how many the RGB balance pays for right now', async () => {
+  const { readyFor } = await import('../src/dapp/ApprovalController.mjs');
+  const r = (settled, pending = 0) => ({ freeBtc: () => ({ settled, pending }) });
+  const prices = [14300, 14334, 14346, 14361];
+  // ~16,600 ready, ~293,700 pending (today's case): 1 of 4 now
+  const a = readyFor(r(16630, 293690), prices, 1200);
+  assert.equal(a.k, 1); assert.equal(a.n, 4); assert.equal(a.pending, 293690);
+  assert.equal(a.missing, prices.reduce((t, p) => t + p + 1200, 0) - 16630 + 1000);
+  // enough for all: nothing to say
+  assert.equal(readyFor(r(100000), prices, 1200), null);
+  // none
+  assert.equal(readyFor(r(5000), prices, 1200).k, 0);
+  // a combined purchase (tokens): not judged here
+  assert.equal(readyFor(r(0), prices, 0), null);
+});
