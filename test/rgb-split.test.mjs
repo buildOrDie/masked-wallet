@@ -25,9 +25,18 @@ test('split: frees exactly one spare output and splits the bitcoin into N coins'
   assert.deepEqual(c2.filter((x) => x.parts).map((x) => x.parts), [8, 2]);
 });
 
-test('split: no spare output, or a launchpad NFT this wallet can\'t see: stopped, nothing built', async () => {
+test('split: no spare output: two are made first (one transaction), the split itself comes after a block', async () => {
   const { lw, calls } = lite({ spare: [] });
-  await assert.rejects(lw.splitCoins({ parts: 3 }), /needs one spare RGB output/);
+  const made = [];
+  lw.w.createUtxosBegin = async (online, upTo, n, size, rate) => { made.push({ upTo, n, rate: Number(rate) }); return 'p0'; };
+  lw.w.createUtxosEnd = async () => 2;
+  assert.deepEqual(await lw.splitCoins({ parts: 3, feeRate: 4 }), { txid: '', parts: 0, prepared: 2 });
+  assert.deepEqual(made, [{ upTo: false, n: 2, rate: 4 }]);
+  assert.equal(calls.filter((x) => x.parts).length, 0, 'no split yet');
+});
+
+test('split: a launchpad NFT this wallet can\'t see: stopped, nothing built', async () => {
+  const calls = [];
   const T = 'dd'.repeat(32);
   const { lw: l2, calls: c2 } = lite({ unspents: [{ utxo: { outpoint: { txid: T, vout: 3 } }, rgbAllocations: [] }] });
   await assert.rejects(l2.splitCoins({ parts: 3, protect: [`${T}:3`] }), /would destroy the NFT/);

@@ -1233,7 +1233,6 @@ export const ZH_CN = {
   "If this NFT shares an output with others, MASKED first moves it to an output of its own: one transaction (network fee about {0}), and the listing goes live after it confirms, about 10 minutes, the next time MASKED is open.": "如果这个 NFT 和其他资产在同一个输出上，MASKED 会先把它移到单独的输出：一笔交易（网络费约 {0}），确认后（约 10 分钟）在下次打开 MASKED 时挂单生效。",
   "Cancelling later also takes one transaction: MASKED moves the NFT so the signature can't be used.": "之后取消也需要一笔交易：MASKED 会移动这个 NFT，让签名失效。",
   "Your NFT was already moved to an output of its own for this listing. MASKED checks it arrived and signs it: no new transaction.": "你的 NFT 已为这个挂单移到单独的输出。MASKED 会确认它已到账并签名：不需要新交易。",
-  "Not that much of this token is settled and free in this wallet yet. Wait for incoming transfers to settle, or list less.": "这个钱包中已确认且空闲的这种代币还没有那么多。请等待收到的转账确认，或减少挂单数量。",
   // ---- RGB: buying several Instant listings at once (a sweep) ----
   "Buy several listings": "购买多个挂单",
   "Buy all": "全部购买",
@@ -1532,7 +1531,7 @@ export const ZH_CN = {
   "An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).": "在市场上买一个 NFT 大约需要一个 16,000 sats 的币（价格、手续费和它的输出）。",
   "Splitting…": "正在拆分…",
   "Split your RGB balance into {0} coins ({1}…). Ready for {2} purchases after one block.": "已把你的 RGB 余额拆分成 {0} 个币（{1}…）。一个区块后可以进行 {2} 次购买。",
-  "Splitting needs one spare RGB output, and this wallet has none right now. Try again after your next RGB purchase or receive.": "拆分需要一个空闲的 RGB 输出，这个钱包现在没有。请在下次 RGB 购买或接收后再试。",
+  "Getting your RGB balance ready to split (one small transaction). Press Split for buying again after one block.": "正在为拆分做准备（一笔小交易）。请在一个区块后再点一次「拆分以便购买」。",
   // never burning a launchpad NFT in a sweep (2.32.26)
   "MASKED stopped this: one of your RGB outputs holds an NFT minted on the launchpad that this wallet can't see right now. Spending it as bitcoin would destroy the NFT. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.": "MASKED 已阻止：你有一个 RGB 输出上有发射台铸造的 NFT，但这个钱包现在看不到它。把它当比特币花掉会毁掉这个 NFT。请先运行 设置 → RGB → 找回缺少的 NFT。如果现在要转比特币，请转一个金额，不要全部转出。",
   "MASKED stopped this: {0} of your RGB outputs hold NFTs minted on the launchpad that this wallet can't see right now. Spending them as bitcoin would destroy the NFTs. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.": "MASKED 已阻止：你有 {0} 个 RGB 输出上有发射台铸造的 NFT，但这个钱包现在看不到它们。把它们当比特币花掉会毁掉这些 NFT。请先运行 设置 → RGB → 找回缺少的 NFT。如果现在要转比特币，请转一个金额，不要全部转出。",

@@ -602,7 +602,12 @@ export class LiteWallet {
     const online = this.requireOnline();
     this.guardSweep(protect);
     const spare = [...(this.spareOutputs() || [])];
-    if (!spare.length) throw new Error('Splitting needs one spare RGB output, and this wallet has none right now. Try again after your next RGB purchase or receive.');
+    // none (all used by purchases): make two first, from the same bitcoin (one transaction). The split frees one of them
+    // once they confirm; the other stays for receiving tokens. The person splits again after one block.
+    if (!spare.length) {
+      const made = await this.createUtxos({ upTo: false, num: 2, size: LiteWallet.UTXO_SATS, feeRate: Math.max(1, Math.round(Number(feeRate) || 1)) });
+      return { txid: '', parts: 0, prepared: Number(made) || 2 };
+    }
     const n = Math.max(2, Math.min(8, Math.floor(Number(parts) || 4)));
     const rate = BigInt(Math.max(1, Math.round(Number(feeRate) || 1)));
     const psbt = await this.wallet.freeSpareUtxosBegin(online, spare.length - 1, n, rate);

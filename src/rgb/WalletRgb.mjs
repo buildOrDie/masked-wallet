@@ -1249,6 +1249,12 @@ export class WalletRgb {
         return this.run(async () => {
           this.message = 'Splitting…'; app.render();
           const r = await this.service.splitCoins({ parts, fee: this.fee(), protect: await this.protectedOutputs() });
+          if (r.prepared) {
+            this.split = null;
+            await this.refresh();
+            app.toast('Getting your RGB balance ready to split (one small transaction). Press Split for buying again after one block.', 8000);
+            return;
+          }
           this.split = null;
           await this.refresh();
           app.toast(`Split your RGB balance into ${r.parts} coins (${String(r.txid).slice(0, 10)}…). Ready for ${r.parts} purchases after one block.`, 6000);
