@@ -589,6 +589,27 @@ export class LiteWallet {
    * into `parts` plain coins (several buys can go one after another). Outputs holding tokens never move.
    * @returns {Promise<{ txid: string, freed: number, sats: number }>}
    */
+  /**
+   * Split the RGB balance's plain bitcoin into `parts` coins of about the same size, so several buys (a batch of NFTs)
+   * each have a coin and go through one after another. The engine's free-spare step does the split; it frees exactly
+   * one spare RGB output with it (it needs one to free), the rest stay for receiving tokens. Outputs holding tokens
+   * never move, and launchpad NFT outputs this wallet can't see stop it (see guardSweep).
+   * @param {{ parts?: number, feeRate?: number, protect?: string[]|null }} [o]
+   * @returns {Promise<{ txid: string, parts: number }>}
+   */
+  async splitCoins({ parts = 4, feeRate = 1, protect = null } = {}) {
+    if (!this.canFreeSpare) throw new Error('This RGB engine can\'t split coins yet. Update MASKED.');
+    const online = this.requireOnline();
+    this.guardSweep(protect);
+    const spare = [...(this.spareOutputs() || [])];
+    if (!spare.length) throw new Error('Splitting needs one spare RGB output, and this wallet has none right now. Try again after your next RGB purchase or receive.');
+    const n = Math.max(2, Math.min(8, Math.floor(Number(parts) || 4)));
+    const rate = BigInt(Math.max(1, Math.round(Number(feeRate) || 1)));
+    const psbt = await this.wallet.freeSpareUtxosBegin(online, spare.length - 1, n, rate);
+    const txid = String(await this.wallet.drainToEnd(online, this.sign(psbt)));
+    await this.save();
+    return { txid, parts: n };
+  }
   /** @param {{ keep?: number, parts?: number, feeRate?: number, protect?: string[]|null }} [o] */
   async freeSpare({ keep = RGB_KEEP_SPARE, parts = 4, feeRate = 1, protect = null } = {}) {
     if (!this.canFreeSpare) throw new Error('This RGB engine can\'t free spare outputs yet. Update MASKED.');

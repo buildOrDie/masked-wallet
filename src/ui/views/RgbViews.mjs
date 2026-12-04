@@ -191,10 +191,19 @@ export class RgbHome {
         <label class="field"><span class="lbl">Amount in sats · ${free.settled.toLocaleString('en-US')} free to move</span><input id="rgbWdAmt" inputmode="numeric" autocomplete="off" placeholder="20000"></label>
         <div class="row-btns"><button class="btn primary" data-rgb="withdrawGo" ${r.busy ? 'disabled' : ''}>Move</button><button class="btn ghost" data-rgb="withdrawGo" data-rgb-arg="all" ${r.busy ? 'disabled' : ''}>Move everything</button><button class="btn ghost" data-rgb="withdrawClose">Cancel</button></div>
         <p class="muted small">Move everything also empties the small RGB outputs no token uses. RGB makes new ones from its balance the next time it needs them.</p>${msg(r)}</div>` : '';
+    // split the RGB balance into coins of about one NFT each (about 16,000 sats), so several can be bought in one go
+    const PER_BUY = 16000;
+    const canSplit = free.settled >= 2 * PER_BUY;
+    const best = Math.max(2, Math.min(8, Math.floor(free.settled / PER_BUY)));
+    const sp = r.split ? `<div class="card rgb-wd">
+        <p class="small">Splits your RGB balance into several coins of about the same size, so you can buy several NFTs in one go. One transaction (a small network fee), ready after one block.</p>
+        <label class="field"><span class="lbl">Number of coins · ${free.settled.toLocaleString('en-US')} sats to split</span><select id="rgbSplitN">${[2, 3, 4, 5, 6, 8].map((k) => `<option value="${k}" ${k === best ? 'selected' : ''}>${k} coins · about ${Math.floor(free.settled / k).toLocaleString('en-US')} sats each</option>`).join('')}</select></label>
+        <div class="row-btns"><button class="btn primary" data-rgb="splitGo" ${r.busy ? 'disabled' : ''}>Split</button><button class="btn ghost" data-rgb="splitClose">Cancel</button></div>
+        <p class="muted small">An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).</p>${msg(r)}</div>` : '';
     const feeRow = `<div class="tok-line rgb-fee">${btcLogo}
         <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying RGB tokens and network fees</span></span>
         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>
-      <div class="rgb-bal-act"><button class="btn ghost sm" data-rgb="fund">${I.plus}<span>Add from Bitcoin</span></button><button class="btn ghost sm" data-rgb="${r.withdraw ? 'withdrawClose' : 'withdraw'}" ${settled + pending ? '' : 'disabled'}>${I.send}<span>Move to Bitcoin</span></button></div>${wd}`;
+      <div class="rgb-bal-act"><button class="btn ghost sm" data-rgb="fund">${I.plus}<span>Add from Bitcoin</span></button><button class="btn ghost sm" data-rgb="${r.withdraw ? 'withdrawClose' : 'withdraw'}" ${settled + pending ? '' : 'disabled'}>${I.send}<span>Move to Bitcoin</span></button>${canSplit ? `<button class="btn ghost sm" data-rgb="${r.split ? 'splitClose' : 'split'}">${I.split}<span>Split for buying</span></button>` : ''}</div>${wd}${sp}`;
     // one module, like a wallet card: the header, the RGB balance, then Tokens | NFTs
     const cols = r.collections?.() || [];
     const nftCount = cols.reduce((n, c) => n + c.list.length, 0);

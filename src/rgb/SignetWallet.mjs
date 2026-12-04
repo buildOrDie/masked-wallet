@@ -293,6 +293,8 @@ export class SignetWallet {
   }
   /** Free spare RGB outputs back to bitcoin, keeping a few (see LiteWallet.freeSpare). */
   /** @param {{ keep?: number, parts?: number, fee?: any }} [o] */
+  /** Split the RGB balance into several coins for buying several NFTs (see LiteWallet.splitCoins). */
+  splitCoins({ parts = 4, fee = undefined, protect = null } = {}) { return this.mutate((w) => w.splitCoins({ parts, feeRate: testFee(fee), protect })); }
   freeSpare({ keep = undefined, parts = undefined, fee = undefined, protect = null } = {}) { return this.mutate((w) => w.freeSpare({ keep, parts, feeRate: testFee(fee), protect })); }
   /** Everything this RGB wallet holds, output by output (see LiteWallet.outputsReport). */
   outputsReport() { return this.exclusive(() => this.requireWallet().outputsReport(this.instantStore())); }

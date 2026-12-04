@@ -1239,7 +1239,21 @@ export class WalletRgb {
       }
       // a tap: a quick sync (a full rescan only when it's due), then say it's done
       case 'refresh': return this.run(async () => { await this.refresh(); app.toast('RGB balances updated', 2000); });
-      case 'withdraw': this.withdraw = { open: true }; this.message = ''; return app.render();
+      case 'withdraw': this.withdraw = { open: true }; this.split = null; this.message = ''; return app.render();
+      // split the RGB balance into several coins, so a batch of NFTs can be bought in one go
+      case 'split': this.split = { open: true }; this.withdraw = null; this.message = ''; return app.render();
+      case 'splitClose': this.split = null; this.message = ''; return app.render();
+      case 'splitGo': {
+        const el = /** @type {HTMLSelectElement|null} */ (document.getElementById('rgbSplitN'));
+        const parts = Math.max(2, Math.min(8, Number(el?.value) || 4));
+        return this.run(async () => {
+          this.message = 'Splitting…'; app.render();
+          const r = await this.service.splitCoins({ parts, fee: this.fee(), protect: await this.protectedOutputs() });
+          this.split = null;
+          await this.refresh();
+          app.toast(`Split your RGB balance into ${r.parts} coins (${String(r.txid).slice(0, 10)}…). Ready for ${r.parts} purchases after one block.`, 6000);
+        });
+      }
       case 'withdrawClose': this.withdraw = null; this.message = ''; return app.render();
       case 'withdrawGo': {
         const to = app.account?.pubAddr?.();
