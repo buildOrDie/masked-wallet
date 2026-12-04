@@ -197,6 +197,7 @@ export class WalletRgb {
     if (!this.cloudOn || !this.ready || !this.cloudVersion) return false;
     let latest = 0;
     try { latest = await this.cloudApi.version((await this.cloudKeysNow()).id); } catch { return false; }
+    if (latest > this.cloudVersion && await this.ownUpload(latest)) return false;
     if (latest > this.cloudVersion) {
       this.cloud = { ...this.cloud, conflict: latest, error: 'A newer RGB cloud backup was saved from another browser. Use RGB in one browser at a time.' };
       this.app.render?.();
@@ -227,7 +228,25 @@ export class WalletRgb {
   /** When the last cloud backup was saved (ms), 0 if never from this browser. */
   get cloudAt() { try { return Number(localStorage.getItem(`${this.profile.vaultKey}.cloud-at`)) || 0; } catch { return 0; } }
   cloudMark(version) {
-    try { localStorage.setItem(`${this.profile.vaultKey}.cloud-version`, String(version)); localStorage.setItem(`${this.profile.vaultKey}.cloud-at`, String(Date.now())); } catch { /* */ }
+    try { localStorage.setItem(`${this.profile.vaultKey}.cloud-version`, String(version)); localStorage.setItem(`${this.profile.vaultKey}.cloud-at`, String(Date.now())); localStorage.removeItem(this.pendingKey); } catch { /* */ }
+  }
+  /**
+   * 2.32.32: an upload this browser started, noted before it goes out. A MASKED window that closes during its upload
+   * (an approval window right after a purchase) leaves the server with the new version and this browser without its
+   * number: the next window took its own backup for another browser's ("a newer backup was saved from another
+   * browser") and paused RGB. The note says which version and signature this browser sent.
+   */
+  get pendingKey() { return `${this.profile.vaultKey}.cloud-pending`; }
+  /** Is the server's `latest` this browser's own upload (the same version and signature)? Then it's marked as saved. */
+  pendingUpload() { try { return JSON.parse(localStorage.getItem(this.pendingKey) || 'null'); } catch { return null; } }
+  async ownUpload(latest, p = this.pendingUpload()) {
+    if (!p || Number(p.version) !== Number(latest) || !p.sig) return false;
+    try {
+      const body = await this.cloudApi.get((await this.cloudKeysNow()).id, latest);
+      if (!body || String(body.sig) !== String(p.sig)) return false;
+    } catch { return false; }
+    this.cloudMark(Number(latest));
+    return true;
   }
   /** The latest version the backup server keeps (0 when it can't be asked). */
   async serverVersion(id) { try { return Number(await this.cloudApi.version(id)) || 0; } catch { return 0; } }
@@ -271,7 +290,20 @@ export class WalletRgb {
       let latest = replace ? Math.max(this.cloud.conflict, await this.serverVersion(keys.id)) : 0;
       let version = Math.max(this.cloudVersion, latest) + 1;
       const body = await seal(keys, envelope, version), t2 = Date.now();
+      const note = (b) => { try { localStorage.setItem(this.pendingKey, JSON.stringify({ version: b.version, sig: b.sig })); } catch { /* */ } };
+      const before = this.pendingUpload(); // an earlier upload of this browser that may not have been marked
+      note(body);
       try { await this.cloudApi.put(keys.id, body); } catch (e) {
+        // the server already has this browser's own upload of a window that closed before it heard back: save above it
+        if (!replace && /** @type {any} */ (e)?.status === 409 && await this.ownUpload(Number(/** @type {any} */ (e).latest) || await this.serverVersion(keys.id), before)) {
+          const again = await seal(keys, envelope, this.cloudVersion + 1);
+          note(again);
+          await this.cloudApi.put(keys.id, again);
+          this.cloudMark(again.version);
+          this.confirmBackup(gen);
+          this.cloud.error = ''; this.cloud.conflict = 0;
+          return true;
+        }
         // saved meanwhile by the other copy: once more above it, only when replacing on purpose
         if (!replace || /** @type {any} */ (e)?.status !== 409) throw e;
         latest = Math.max(latest, Number(/** @type {any} */ (e).latest) || 0, await this.serverVersion(keys.id));
