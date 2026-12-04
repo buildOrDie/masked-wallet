@@ -221,7 +221,7 @@ export const tradeView = (t) => ({ address: t.address, publicKey: t.publicKey, i
  *   emitTo: (origin: string, event: string, data: any) => void, getRgbShare?: ((net: string, address: string) => Promise<{ at: number, list: any[] } | null>) | null }} deps
  * @returns {(origin: string, method: string, params: any) => Promise<any>}
  */
-export function makeHandler({ getPublic, getTrade, getSites, setSites, openApproval, emitTo, getRgbShare = null }) {
+export function makeHandler({ getPublic, getTrade, getSites, setSites, openApproval, emitTo, getRgbShare = null, getRgbReady = null }) {
   return async function handle(origin, method, params) {
     const pub = await getPublic();
     if (!pub?.address) throw err(4100, 'Open MASKED and set up a wallet first.');
@@ -395,6 +395,18 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
           if (c && Array.isArray(c.list) && Date.now() - Number(c.at) < RGB_SHARE_FRESH_MS) return c.list;
         }
         return openApproval(origin, 'rgbListAssets', {});
+      }
+      // the RGB balance's bitcoin (ready, pending): never an approval, and null when MASKED can't tell without asking.
+      // The phone app answers from the open wallet; the extension from what it last saw, for a site you let see your RGB
+      case 'rgbReadyBtc': {
+        needConnected();
+        const pick = (b) => (b && Number.isFinite(Number(b.settled)) ? { settled: Number(b.settled), pending: Number(b.pending || 0) } : null);
+        if (typeof getRgbReady === 'function') return pick(await getRgbReady(net).catch(() => null));
+        if (sites[origin]?.rgbShare && typeof getRgbShare === 'function') {
+          const c = await getRgbShare(net, pub.address).catch(() => null);
+          if (c && c.btc && Date.now() - Number(c.at) < RGB_SHARE_FRESH_MS) return pick(c.btc);
+        }
+        return null;
       }
       case 'rgbOutputs':
         needConnected();

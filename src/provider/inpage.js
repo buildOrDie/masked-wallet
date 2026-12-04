@@ -122,6 +122,9 @@
       royalty: true,
       /** buyer, several at once: { items: [{ offerId, offer, listing }], network, feeRate? } → { results: [{ offerId, txid } | { offerId, error }] }. One approval, cheapest first; from 2.30 up to 10 in one transaction (they share its txid) */
       buyInstantMany: (o = {}) => request('rgbInstantBuyMany', o),
+      /** 2.32.29: the RGB balance's bitcoin, { settled, pending } (sats), so a site can say before buying how many NFTs it
+       * covers. Read-only, no approval: answered for a site you let see your RGB tokens, else null */
+      readyBtc: () => request('rgbReadyBtc'),
       /** seller: { offerId, offer, feeRate? } → { stage, txid } (moves the signed output: an on-chain transaction) */
       cancelInstant: (o = {}) => request('rgbInstantCancel', o),
       // wallet-to-wallet swaps in UniSat's P2P flow, with UniSat wallets too (2.31, docs/PROVIDER.md). Each call takes

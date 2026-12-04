@@ -732,7 +732,7 @@ export class WalletRgb {
     const items = list || this.withoutDropped(await this.service.assetList());
     const clean = JSON.parse(JSON.stringify(items, (_, v) => (typeof v === 'bigint' ? v.toString() : v)));
     const all = (await p.sessionGet('masked.rgb.share')) || {};
-    all[`${net}:${address}`] = { at: Date.now(), list: clean };
+    all[`${net}:${address}`] = { at: Date.now(), list: clean, btc: this.freeBtc() }; // btc: for rgbReadyBtc (a site says before buying how many NFTs it covers)
     await p.sessionSet({ 'masked.rgb.share': all });
   }
   /** Forget the token list sites may see (on lock, or when this wallet goes). */

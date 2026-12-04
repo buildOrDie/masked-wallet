@@ -33,6 +33,8 @@ export class AppMarket {
       setSites: async (s) => this.app.store.setJson(SITES_KEY, s),
       openApproval: (origin, method, params) => this.openApproval(origin, method, params),
       emitTo: (origin, event, data) => this.emit(origin, event, data),
+      // the open wallet's RGB balance, for the market to say before buying how many NFTs it covers
+      getRgbReady: async () => (this.app.rgb?.ready && this.app.rgb.freeBtc ? this.app.rgb.freeBtc() : null),
     });
   }
 

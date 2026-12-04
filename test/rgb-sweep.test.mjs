@@ -171,6 +171,26 @@ test('getAssets: a site allowed to see the token list gets it at once; otherwise
   assert.equal(opened.length, 3);
 });
 
+test('readyBtc (2.32.29): the site learns the RGB balance\'s bitcoin before a batch buy, never with a window', async () => {
+  const opened = [];
+  const sites = { [SITE]: { connectedAt: 1, rgbShare: true }, 'https://other.example': { connectedAt: 1 } };
+  let share = { at: Date.now() - 60_000, list: [], btc: { settled: 120000, pending: 5000, other: 'x' } };
+  const base = { getPublic: async () => ({ address: 'tb1pme', net: 'signet' }), getTrade: async () => null, getSites: async () => sites, setSites: async () => {}, emitTo: () => {}, openApproval: async (o, m) => { opened.push(m); return null; } };
+  const h = makeHandler({ ...base, getRgbShare: async () => share });
+  assert.deepEqual(await h(SITE, 'rgbReadyBtc', {}), { settled: 120000, pending: 5000 }, 'only the two numbers');
+  assert.equal(await h('https://other.example', 'rgbReadyBtc', {}), null, 'a site not allowed to see the RGB balance: nothing');
+  share = { ...share, at: Date.now() - 31 * 60_000 };
+  assert.equal(await h(SITE, 'rgbReadyBtc', {}), null, 'too old: nothing');
+  share = { at: Date.now(), list: [] };
+  assert.equal(await h(SITE, 'rgbReadyBtc', {}), null, 'an older wallet\'s cache without it: nothing');
+  // the phone app: from the open wallet
+  const app = makeHandler({ ...base, getRgbReady: async () => ({ settled: 7000, pending: 0 }) });
+  assert.deepEqual(await app(SITE, 'rgbReadyBtc', {}), { settled: 7000, pending: 0 });
+  assert.equal(await makeHandler({ ...base, getRgbReady: async () => null })(SITE, 'rgbReadyBtc', {}), null, 'RGB not open: nothing');
+  assert.equal(opened.length, 0, 'never opens MASKED');
+  await assert.rejects(makeHandler({ ...base, getSites: async () => ({}) })(SITE, 'rgbReadyBtc', {}));
+});
+
 test('NFTs (2.32.4): several different NFTs bought with one approval, and several listed with one approval', async () => {
   const { handle, opened } = handler();
   const B = 'rgb:secondNftAssetId123456789012', C = 'rgb:thirdNftAssetId1234567890123';
