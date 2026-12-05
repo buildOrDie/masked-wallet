@@ -309,6 +309,42 @@ export class LiteWallet {
     // the files first: a state that names an NFT is never saved without its picture kept
     try { await this.keepMedia(); } catch (e) { console.warn('[MASKED] NFT files not kept', e); }
     await this.wallet.flush(); this.keepLastFull();
+    this.journalSeals();
+  }
+  /**
+   * 2.32.33 (M-01): the seal journal. Every output this wallet has seen holding an RGB asset is remembered in the
+   * browser, apart from the engine's own state, until it is spent. If the engine later loses the asset's data (an
+   * older backup loaded, another copy's state), the output still counts as holding something and no sweep, free-spare
+   * or split spends it as bitcoin. Outputs bought on the market are added the moment the purchase is broadcast.
+   */
+  get sealsKey() { return `masked.rgb.seals.${this.params?.dataDir || ''}`; }
+  /** outpoint → when it was added (ms) */
+  journalMap() {
+    try { const v = JSON.parse(globalThis.localStorage?.getItem(this.sealsKey) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  }
+  journal() { return new Set(Object.keys(this.journalMap())); }
+  journalWrite(m) {
+    const keys = Object.keys(m).slice(-5000);
+    try { globalThis.localStorage?.setItem(this.sealsKey, JSON.stringify(Object.fromEntries(keys.map((k) => [k, m[k]])))); } catch { /* kept for this session only */ }
+  }
+  journalAdd(outpoints) {
+    const m = this.journalMap();
+    for (const o of [].concat(outpoints || [])) if (/^[0-9a-f]{64}:\d+$/i.test(String(o))) m[String(o).toLowerCase()] ||= Date.now();
+    this.journalWrite(m);
+  }
+  /** Adds the outputs that hold assets now; drops journal entries that are no longer unspent (spent for real). */
+  journalSeals() {
+    let unspents;
+    try { unspents = plain(this.wallet?.listUnspents?.(false)); } catch { return; }
+    if (!Array.isArray(unspents)) return;
+    const op = (u) => `${String(u.utxo?.outpoint?.txid || '').toLowerCase()}:${Number(u.utxo?.outpoint?.vout)}`;
+    const live = new Set(unspents.map(op));
+    const held = unspents.filter((u) => (u.rgbAllocations || []).length).map(op);
+    const m = this.journalMap(), now = Date.now(), next = {};
+    // kept while unspent; a new entry (a purchase not seen by the wallet yet) for 3 days; anything else was spent
+    for (const [o, at] of Object.entries(m)) if (live.has(o) || now - Number(at) < 3 * 86400_000) next[o] = at;
+    for (const o of held) next[o] ||= now;
+    this.journalWrite(next);
   }
   /** Where this browser keeps when the engine last ran a full sync (each MASKED window opens the wallet anew). */
   get lastFullKey() { return `masked.rgb.last-full.${this.params?.dataDir || ''}`; }
@@ -540,10 +576,14 @@ export class LiteWallet {
    * destroy the NFT. Returns those outpoints ([] when none).
    */
   burnRisk(protect) {
-    const want = new Set([].concat(protect || []).map((x) => String(x).toLowerCase()));
+    // the launchpad's list (mints, Instant purchases) and this browser's own journal of asset outputs (M-01)
+    const want = new Set([...[].concat(protect || []).map((x) => String(x).toLowerCase()), ...this.journal()]);
     if (!want.size) return [];
     let unspents = [];
-    try { unspents = plain(this.wallet.listUnspents(false)) || []; } catch { return []; }
+    // the wallet's outputs can't be listed: nothing is known, so nothing is swept (M-01: never "no risk")
+    try { unspents = plain(this.wallet.listUnspents(false)) || []; } catch {
+      throw new Error('MASKED couldn\'t list this wallet\'s RGB outputs, so it stopped before moving anything. Refresh, then try again.');
+    }
     return unspents
       .filter((u) => !(u.rgbAllocations || []).length)
       .map((u) => `${String(u.utxo?.outpoint?.txid || '').toLowerCase()}:${Number(u.utxo?.outpoint?.vout)}`)
@@ -553,7 +593,7 @@ export class LiteWallet {
   guardSweep(protect) {
     const risk = this.burnRisk(protect);
     if (risk.length) {
-      throw new Error(`MASKED stopped this: ${risk.length === 1 ? 'one of your RGB outputs holds an NFT' : `${risk.length} of your RGB outputs hold NFTs`} minted on the launchpad that this wallet can't see right now. Spending ${risk.length === 1 ? 'it' : 'them'} as bitcoin would destroy ${risk.length === 1 ? 'the NFT' : 'the NFTs'}. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.`);
+      throw new Error(`MASKED stopped this: ${risk.length === 1 ? 'one of your RGB outputs holds an NFT' : `${risk.length} of your RGB outputs hold NFTs`} that this wallet can't see right now. Spending ${risk.length === 1 ? 'it' : 'them'} as bitcoin would destroy ${risk.length === 1 ? 'the NFT' : 'the NFTs'}. Run Settings → RGB → Recover missing NFTs first. To move bitcoin meanwhile, move an amount instead of everything.`);
     }
   }
 
@@ -2635,6 +2675,7 @@ export class LiteWallet {
     const signed = this.sign(unsigned);
     const txHex = l.cosign ? this.lib.WasmWallet.psbtExtractHexCosigned(signed) : this.extractHex(signed);
     const txid = l.cosign ? this.lib.WasmWallet.checkCosignedPartial(String(l.psbt), txHex, seal) : this.lib.WasmWallet.checkPresignedFinal(String(l.psbt), txHex, seal);
+    this.journalAdd(`${txid}:2`); // the bought asset's output, protected from sweeps before anything goes out (M-01)
     const completed = this.lib.WasmWallet.completePresignedConsignment(consignment, info.templateTxid, txHex);
     check(completed, txid);
     lap('sign');
@@ -2775,6 +2816,7 @@ export class LiteWallet {
     await this.save();
     // each NFT's contract, for the wallet's contract vault: saved there before the claim goes to the launchpad
     const contracts = minted.map((x, i) => ({ kind: 'uda-genesis', assetId: x.assetId, name: String(nfts[i].r.name), txid, vout: 3 + i, genesis: x.genesis, files: x.files }));
+    this.journalAdd(contracts.map((c) => `${txid}:${c.vout}`));
     return { txid, assetId: first.assetId, ...(minted.length > 1 ? { assetIds: minted.map((x) => x.assetId) } : {}), mint: { tx: partialHex, genesis: first.genesis, ...(minted.length > 1 ? { geneses: minted.map((x) => x.genesis) } : {}) }, contracts };
   }
   /** Can this RGB engine complete co-signed launchpad claims (the seller signs last; 2.32)? */
@@ -2844,6 +2886,7 @@ export class LiteWallet {
       const res = this.lib.WasmWallet.presignedCombinedBuy(templates, checked.map((c) => c.consignment), inputs, seal, change > 0n ? { script: await this.ownScript(), sats: Number(change) } : null, checked.map((c) => c.si.tx || null));
       txHex = this.extractHex(this.sign(String(res.psbt)));
       txid = this.lib.WasmWallet.checkPresignedCombinedFinal(templates, txHex, seal);
+      this.journalAdd(`${txid}:2`);
       if (txid !== String(res.txid)) return notPaid('The signed transaction is not the combined one.');
       completed = this.lib.WasmWallet.completePresignedConsignment(Uint8Array.from(res.consignment), txid, txHex);
       checked[0].check(completed, txid, total);

@@ -187,6 +187,7 @@ test('readyBtc (2.32.29): the site learns the RGB balance\'s bitcoin before a ba
   const app = makeHandler({ ...base, getRgbReady: async () => ({ settled: 7000, pending: 0 }) });
   assert.deepEqual(await app(SITE, 'rgbReadyBtc', {}), { settled: 7000, pending: 0 });
   assert.equal(await makeHandler({ ...base, getRgbReady: async () => null })(SITE, 'rgbReadyBtc', {}), null, 'RGB not open: nothing');
+  assert.equal(await app('https://other.example', 'rgbReadyBtc', {}), null, 'the app too: a connected site without RGB sharing gets nothing');
   assert.equal(opened.length, 0, 'never opens MASKED');
   await assert.rejects(makeHandler({ ...base, getSites: async () => ({}) })(SITE, 'rgbReadyBtc', {}));
 });

@@ -4,6 +4,8 @@
 import * as btc from '@scure/btc-signer';
 import { bech32m, hex } from '@scure/base';
 import { BUY_FEE_MIN, royaltyOf } from '../rgb/swap.mjs';
+/** P2P steps that follow one the person approved (they run on their own) or end it: only for the site that started it. */
+const P2P_FOLLOW = ['rgbP2pSaleCommit', 'rgbP2pBuyAccept', 'rgbP2pSaleFinish', 'rgbP2pCancel', 'rgbReleaseTrade'];
 
 export const NETS = {
   main: { ord: 'https://ordinals.com', api: 'https://mempool.space/api/', unisat: 'livenet', chain: 'BITCOIN_MAINNET', name: 'Bitcoin Mainnet' },
@@ -401,8 +403,10 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
       case 'rgbReadyBtc': {
         needConnected();
         const pick = (b) => (b && Number.isFinite(Number(b.settled)) ? { settled: Number(b.settled), pending: Number(b.pending || 0) } : null);
+        // only a site the person let see their RGB tokens: the app's live balance and the extension's cache alike (M-08)
+        if (!sites[origin]?.rgbShare) return null;
         if (typeof getRgbReady === 'function') return pick(await getRgbReady(net).catch(() => null));
-        if (sites[origin]?.rgbShare && typeof getRgbShare === 'function') {
+        if (typeof getRgbShare === 'function') {
           const c = await getRgbShare(net, pub.address).catch(() => null);
           if (c && c.btc && Date.now() - Number(c.at) < RGB_SHARE_FRESH_MS) return pick(c.btc);
         }
@@ -427,7 +431,26 @@ export function makeHandler({ getPublic, getTrade, getSites, setSites, openAppro
       // wallet-to-wallet swaps in UniSat's P2P flow: trades with UniSat wallets on P2P markets (2.31)
       case 'rgbP2pList': case 'rgbP2pBuyPrepare': case 'rgbP2pSaleSign': case 'rgbP2pBuySign': case 'rgbP2pSaleCommit': case 'rgbP2pBuyAccept': case 'rgbP2pSaleFinish': case 'rgbP2pCancel': case 'rgbReleaseTrade': {
         needConnected();
-        return openApproval(origin, method, swapParams(method, params));
+        const p = swapParams(method, params);
+        // 2.32.33 (M-07): a trade belongs to the site, network and account it was started from. The steps that run on
+        // their own (no button) and cancel/release are answered only for that site and account; a trade started
+        // before 2.32.33 (no record anywhere) keeps working as before.
+        if (p.offerId) {
+          const s = await getSites();
+          const key = `${net}:${p.offerId}`;
+          const owner = Object.entries(s).find(([, v]) => v?.trades?.[key])?.[0];
+          const mine = s[origin]?.trades?.[key];
+          if (P2P_FOLLOW.includes(method)) {
+            if (owner && owner !== origin) throw err(4100, 'This trade was started on another site.');
+            if (mine && mine.address !== pub.address) throw err(4100, 'This trade belongs to another account. Switch back to it in MASKED.');
+          } else if (!owner && s[origin]) {
+            s[origin].trades = { ...(s[origin].trades || {}), [key]: { address: pub.address, at: Date.now() } };
+            // a site keeps its 200 latest trades
+            const ks = Object.keys(s[origin].trades); if (ks.length > 200) for (const k of ks.slice(0, ks.length - 200)) delete s[origin].trades[k];
+            await setSites(s);
+          } else if (owner && owner !== origin) throw err(4100, 'This trade was started on another site.');
+        }
+        return openApproval(origin, method, p);
       }
       // ---- Instant listings (pre-signed): the seller signs once; anyone buys it with the seller offline ----
       case 'rgbInstantList': case 'rgbInstantBuy': case 'rgbInstantCancel': {

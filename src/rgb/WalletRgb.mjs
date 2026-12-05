@@ -196,7 +196,12 @@ export class WalletRgb {
     // nothing saved or loaded by this copy yet: nothing to compare with (the first save tells)
     if (!this.cloudOn || !this.ready || !this.cloudVersion) return false;
     let latest = 0;
-    try { latest = await this.cloudApi.version((await this.cloudKeysNow()).id); } catch { return false; }
+    try { latest = await this.cloudApi.version((await this.cloudKeysNow()).id); } catch {
+      // `at` = the last answer, or when the server first failed to answer: 10 minutes without one pauses token moves
+      this.cloudCheck = { ok: false, at: this.cloudCheck?.at || Date.now() }; return false;
+    }
+    this.cloudCheck = { ok: true, at: Date.now() };
+    this.noteSeen(latest);
     if (latest > this.cloudVersion && await this.ownUpload(latest)) return false;
     if (latest > this.cloudVersion) {
       this.cloud = { ...this.cloud, conflict: latest, error: 'A newer RGB cloud backup was saved from another browser. Use RGB in one browser at a time.' };
@@ -208,7 +213,19 @@ export class WalletRgb {
   /** Before tokens move or new RGB state is made: stop if another copy of this wallet is newer. */
   async requireLatest() {
     if (this.cloud?.conflict || await this.checkCloudNewer()) throw new Error(RGB_CONFLICT_MSG);
+    // 2.32.33 (M-02): the server couldn't be asked for over 10 minutes: whether another copy moved on
+    // is unknown, so tokens don't move yet (cloud backup switched off: nothing to compare with, as before)
+    if (this.cloudOn && this.ready && this.cloudVersion && this.cloudCheck && !this.cloudCheck.ok && Date.now() - (this.cloudCheck.at || 0) > 10 * 60_000) {
+      throw new Error('MASKED can\'t reach the RGB backup server to check whether another copy of this wallet moved on. Try again in a minute.');
+    }
   }
+  /**
+   * The highest backup version this browser has ever seen (saved, loaded, or reported by the server), kept apart from
+   * the version loaded now (M-02): loading an earlier version on purpose doesn't lower it, and no ordinary load or
+   * restore accepts a backup older than it.
+   */
+  get cloudMaxSeen() { try { return Number(localStorage.getItem(`${this.profile.vaultKey}.cloud-maxseen`)) || 0; } catch { return 0; } }
+  noteSeen(v) { const n = Number(v) || 0; if (n > this.cloudMaxSeen) { try { localStorage.setItem(`${this.profile.vaultKey}.cloud-maxseen`, String(n)); } catch { /* */ } } }
   get cloudVersion() { try { return Number(localStorage.getItem(`${this.profile.vaultKey}.cloud-version`)) || 0; } catch { return 0; } }
   /** When a backup file was last written from this browser (ms), 0 if never. */
   /** Home → RGB: Tokens or NFTs, as last picked in this browser. */
@@ -228,6 +245,7 @@ export class WalletRgb {
   /** When the last cloud backup was saved (ms), 0 if never from this browser. */
   get cloudAt() { try { return Number(localStorage.getItem(`${this.profile.vaultKey}.cloud-at`)) || 0; } catch { return 0; } }
   cloudMark(version) {
+    this.noteSeen(version);
     try { localStorage.setItem(`${this.profile.vaultKey}.cloud-version`, String(version)); localStorage.setItem(`${this.profile.vaultKey}.cloud-at`, String(Date.now())); localStorage.removeItem(this.pendingKey); } catch { /* */ }
   }
   /**
@@ -288,7 +306,9 @@ export class WalletRgb {
       // from the loaded version, the server refused it as older, and the "newer backup" it then offered to load was
       // the very state the person was moving away from.
       let latest = replace ? Math.max(this.cloud.conflict, await this.serverVersion(keys.id)) : 0;
-      let version = Math.max(this.cloudVersion, latest) + 1;
+      // an ordinary save goes right after the version this browser has (so a newer one saved by another copy refuses
+      // it); replacing on purpose goes above everything seen too, so no later load treats it as older (M-02)
+      let version = Math.max(this.cloudVersion, replace ? this.cloudMaxSeen : 0, latest) + 1;
       const body = await seal(keys, envelope, version), t2 = Date.now();
       const note = (b) => { try { localStorage.setItem(this.pendingKey, JSON.stringify({ version: b.version, sig: b.sig })); } catch { /* */ } };
       const before = this.pendingUpload(); // an earlier upload of this browser that may not have been marked
@@ -308,7 +328,9 @@ export class WalletRgb {
         if (!replace || /** @type {any} */ (e)?.status !== 409) throw e;
         latest = Math.max(latest, Number(/** @type {any} */ (e).latest) || 0, await this.serverVersion(keys.id));
         version = Math.max(version, latest) + 1;
-        await this.cloudApi.put(keys.id, await seal(keys, envelope, version));
+        const again = await seal(keys, envelope, version);
+        note(again); // this retry too: a window that closes now still knows its own upload
+        await this.cloudApi.put(keys.id, again);
       }
       this.cloudMark(version);
       this.confirmBackup(gen);
@@ -335,7 +357,9 @@ export class WalletRgb {
       throw new Error('Could not check for your RGB cloud backup. Try again, or switch off cloud backup in Settings → RGB to start without it.');
     }
     if (!body) return null;
-    return { version: body.version, backup: await openCloud(keys, body, this.cloudVersion) };
+    this.noteSeen(body.version);
+    // never older than any version this browser has seen (M-02)
+    return { version: body.version, backup: await openCloud(keys, body, Math.max(this.cloudVersion, this.cloudMaxSeen)) };
   }
 
   get unlocked() { return this.app.state.lockState === 'open' && !!this.app.lock?.secret?.words; }
@@ -1060,12 +1084,27 @@ export class WalletRgb {
    * them (a purchase or mint only this copy made: the other copy never saw it), so MASKED says so first.
    * [] when nothing would be lost or it can't tell.
    */
-  async nftsMissingFrom(backup) {
-    const ids = await this.service?.nftIdsIn?.(backup).catch(() => null);
-    if (!Array.isArray(ids)) return [];
+  async nftsMissingFrom(backup) { return (await this.loadCheck(backup)).list; }
+  /**
+   * 2.32.33 (M-03): what a load would replace, told apart: `list` = NFTs this browser holds that the backup doesn't know;
+   * `unknown` = the backup couldn't be inspected (an older engine, a damaged or unreadable backup) while this browser
+   * holds NFTs; `tokens` = fungible tokens this browser holds, which the inspection can't check at all. Any of the
+   * three is shown before anything is replaced. Nothing held: nothing to ask.
+   */
+  async loadCheck(backup) {
+    const name = (a) => String(a.name || a.ticker || a.assetId.slice(0, 14));
+    const nfts = this.nfts();
+    const tokens = Object.entries(this.data?.groups || {}).filter(([k]) => k !== 'uda').flatMap(([, list]) => list || [])
+      .filter((a) => a?.assetId && (Number(a.balance?.future) > 0 || Number(a.balance?.settled) > 0)).map((a) => ({ assetId: a.assetId, name: name(a) }));
+    if (!nfts.length) return { list: [], unknown: false, tokens };
+    let ids = null;
+    try { ids = await this.service?.nftIdsIn?.(backup); } catch { ids = null; }
+    if (!Array.isArray(ids)) return { list: [], unknown: true, tokens };
     const has = new Set(ids);
-    return this.nfts().filter((a) => !has.has(a.assetId)).map((a) => ({ assetId: a.assetId, name: String(a.name || a.ticker || a.assetId.slice(0, 14)) }));
+    return { list: nfts.filter((a) => !has.has(a.assetId)).map((a) => ({ assetId: a.assetId, name: name(a) })), unknown: false, tokens };
   }
+  /** A load check that needs the person's word first. */
+  static asks(c) { return !!(c && (c.list.length || c.unknown || c.tokens.length)); }
   async keepReplacedNfts() {
     try {
       const replaced = this.service?.beforeLoad?.(0);
@@ -1555,8 +1594,8 @@ export class WalletRgb {
         if (!found) throw new Error('No RGB cloud backup was found.');
         // the other copy doesn't have some of this browser's NFTs: say which, before anything is replaced
         if (arg !== 'anyway') {
-          const lose = await this.nftsMissingFrom(found.backup);
-          if (lose.length) { this.loadLoses = { list: lose, then: 'cloudLoad' }; return; }
+          const c = await this.loadCheck(found.backup);
+          if (WalletRgb.asks(c)) { this.loadLoses = { ...c, then: 'cloudLoad' }; return; }
         }
         this.loadLoses = null;
         await this.close();
@@ -1597,11 +1636,13 @@ export class WalletRgb {
         const keys = await this.cloudKeysNow();
         const body = await this.cloudApi.get(keys.id, pick);
         if (!body) throw new Error('That backup version isn\'t kept any more.');
+        // the version picked, and no other (M-02): the server can't hand back a different one under that name
+        if (Number(body.version) !== Number(pick)) throw new Error('The backup server returned a different version than the one you picked. Nothing was loaded.');
         // an earlier version on purpose: no "newer than this browser" rule
         const backup = await openCloud(keys, body, 0);
         if (arg !== 'anyway') {
-          const lose = await this.nftsMissingFrom(backup);
-          if (lose.length) { this.cloudPick = pick; this.loadLoses = { list: lose, then: 'cloudLoadVersionYes' }; return; }
+          const c = await this.loadCheck(backup);
+          if (WalletRgb.asks(c)) { this.cloudPick = pick; this.loadLoses = { ...c, then: 'cloudLoadVersionYes' }; return; }
         }
         this.loadLoses = null;
         await this.close();

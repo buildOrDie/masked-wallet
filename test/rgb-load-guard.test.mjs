@@ -51,7 +51,25 @@ test('load guard: "Load anyway" loads; a backup with every NFT loads at once; an
   assert.deepEqual(b.did, ['close', 'open']); assert.equal(b.r.loadLoses, null);
   const c = wallet({ inBackup: null });
   await c.r.action('cloudLoad');
+  assert.deepEqual(c.did, [], 'M-03: a backup that can\'t be inspected is not loaded without asking');
+  assert.equal(c.r.loadLoses.unknown, true);
+  assert.match(RgbSettings.loadLoses(c.r), /couldn't check that backup/);
+  await c.r.action('cloudLoad', 'anyway');
   assert.deepEqual(c.did, ['close', 'open']);
+});
+
+test('load guard (M-03): fungible tokens can\'t be checked, so a load says so and asks', async () => {
+  const t = wallet({ inBackup: ['rgb:a', 'rgb:b'] });
+  t.r.data.groups.nia = [{ assetId: 'rgb:tok', ticker: 'SWIZ', balance: { settled: 100, future: 100 } }];
+  await t.r.action('cloudLoad');
+  assert.deepEqual(t.did, []);
+  assert.deepEqual(t.r.loadLoses.tokens.map((a) => a.name), ['SWIZ']);
+  assert.match(RgbSettings.loadLoses(t.r), /can't check token balances/);
+  // nothing held: nothing to ask
+  const e = wallet({ inBackup: null });
+  e.r.data.groups.uda = [];
+  await e.r.action('cloudLoad');
+  assert.deepEqual(e.did, ['close', 'open']);
 });
 
 test('udaIdsIn: the NFTs a backup knows, read only; an engine without it: null', async () => {

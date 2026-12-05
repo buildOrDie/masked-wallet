@@ -691,11 +691,16 @@ export class RgbSettings {
   /** 2.32.31: a load would hide NFTs this browser holds (the backup doesn't know them): say which, before it happens. */
   static loadLoses(r) {
     const l = r.loadLoses;
-    if (!l?.list?.length) return '';
-    const names = l.list.map((a) => esc(a.name)).join(', ');
-    return `<div class="cloud-box rgb-ask" role="alert"><b>${l.list.length === 1 ? 'That backup doesn\'t have 1 of your NFTs' : `That backup doesn't have ${l.list.length} of your NFTs`}</b>
+    if (!l || !(l.list?.length || l.unknown || l.tokens?.length)) return '';
+    const names = (l.list || []).map((a) => esc(a.name)).join(', ');
+    const lost = l.list?.length ? `<b>${l.list.length === 1 ? 'That backup doesn\'t have 1 of your NFTs' : `That backup doesn't have ${l.list.length} of your NFTs`}</b>
       <p class="small">${names}</p>
-      <p class="muted small">This browser holds ${l.list.length === 1 ? 'it' : 'them'}, but the backup you're loading was saved by a copy that never saw ${l.list.length === 1 ? 'it' : 'them'}. Loading it would take ${l.list.length === 1 ? 'it' : 'them'} out of this wallet. Keep this browser's RGB and make it the backup instead, and stop using MASKED in the other browser or computer.</p>
+      <p class="muted small">This browser holds ${l.list.length === 1 ? 'it' : 'them'}, but the backup you're loading was saved by a copy that never saw ${l.list.length === 1 ? 'it' : 'them'}. Loading it would take ${l.list.length === 1 ? 'it' : 'them'} out of this wallet. Keep this browser's RGB and make it the backup instead, and stop using MASKED in the other browser or computer.</p>`
+      : l.unknown ? `<b>MASKED couldn't check that backup against your NFTs</b>
+      <p class="muted small">It may not have every NFT this browser holds. Loading it could take some out of this wallet. Keep this browser's RGB unless you know that backup is the newer one.</p>`
+      : `<b>Loading replaces this browser's RGB</b>`;
+    const toks = l.tokens?.length ? `<p class="muted small">MASKED can't check token balances in a backup. This browser holds ${esc(l.tokens.map((a) => a.name).join(', '))}: after loading, their balances are the backup's.</p>` : '';
+    return `<div class="cloud-box rgb-ask" role="alert">${lost}${toks}
       <button class="btn primary wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Keep this browser's RGB</button>
       <button class="btn ghost wide" data-rgb="${l.then}" data-rgb-arg="anyway" ${r.busy ? 'disabled' : ''}>Load anyway</button>
       <button class="btn ghost wide" data-rgb="loadLosesClose">Not now</button></div>`;

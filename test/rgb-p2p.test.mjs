@@ -227,3 +227,33 @@ test('P2P requests from a site: checked for shape, each opens the wallet', async
   // a site that isn't connected: refused before the wallet opens
   await assert.rejects(handle('https://other.test', 'rgbP2pList', base));
 });
+
+test('P2P trades are bound to the site and account that started them (M-07)', async () => {
+  const { makeHandler } = await import('../src/dapp/requests.mjs');
+  const A = 'https://market-a.example', B = 'https://market-b.example';
+  let sites = { [A]: { connectedAt: 1 }, [B]: { connectedAt: 1 } };
+  let address = 'tb1pme';
+  const asked = [];
+  const handle = makeHandler({
+    getPublic: async () => ({ address, net: 'signet' }), getTrade: async () => null,
+    getSites: async () => JSON.parse(JSON.stringify(sites)), setSites: async (s) => { sites = s; },
+    emitTo: () => {}, openApproval: async (o, m) => { asked.push(`${o} ${m}`); return { ok: true }; },
+  });
+  const base = { offerId: 'trade1', offer: { assetId: ASSET, amount: '500', priceSats: '20000' }, network: 'signet' };
+  const accept = { ...base, backendCommit: 'cd'.repeat(64) };
+  await handle(A, 'rgbP2pBuyPrepare', { ...base, seller, feeRate: 2 });
+  assert.ok(sites[A].trades['signet:trade1']);
+  // another site can't drive it on, cancel or release it
+  await assert.rejects(handle(B, 'rgbP2pBuyAccept', accept), /started on another site/);
+  await assert.rejects(handle(B, 'rgbP2pCancel', base), /started on another site/);
+  await assert.rejects(handle(B, 'rgbReleaseTrade', base), /started on another site/);
+  // the same site goes on; another account doesn't
+  address = 'tb1pother';
+  await assert.rejects(handle(A, 'rgbP2pBuyAccept', accept), /another account/);
+  address = 'tb1pme';
+  await handle(A, 'rgbP2pBuyAccept', accept);
+  assert.equal(asked.at(-1), `${A} rgbP2pBuyAccept`);
+  // a trade from before 2.32.33 (no record anywhere) still finishes
+  await handle(B, 'rgbP2pSaleFinish', { ...base, offerId: 'old1' });
+  assert.equal(asked.at(-1), `${B} rgbP2pSaleFinish`);
+});
