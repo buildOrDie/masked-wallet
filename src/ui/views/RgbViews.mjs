@@ -126,6 +126,12 @@ export function tradeHistory(r, a) {
 
 export class RgbHome {
   /** The RGB section of Home (Signet only). */
+  /** 2.32.35: the cloud backup at a glance, in the RGB section: green saved, orange needs a look, grey off. Tap: Backup. */
+  static cloudChip(r) {
+    const c = r.cloudStatus?.();
+    if (!c) return '';
+    return `<button class="cloud-chip ${c.tone}" data-rgb="cloudDot" title="${esc(c.label)}" aria-label="${esc(c.label)}"><span class="cd"><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9.5a4.5 4.5 0 0 0 0 9z"/></svg><i></i></span>${esc(c.short)}</button>`;
+  }
   static render(app) {
     const r = app.rgb;
     if (r.offerable && r.betaAsk) {
@@ -225,7 +231,7 @@ export class RgbHome {
         <button role="radio" aria-checked="${tab === 'tok'}" data-rgb="homeTab" data-rgb-arg="tok">Tokens <span class="muted">${list.length}</span></button>
         <button role="radio" aria-checked="${tab === 'nft'}" data-rgb="homeTab" data-rgb-arg="nft">NFTs <span class="muted">${nftCount}</span></button></div>` : '<div class="rgb-sub">Tokens</div>';
     return `${elsewhere}${elsewhere ? '' : backupDue + fund}<section class="rgb-mod">
-      <div class="list-h"><b>RGB${r.isMain ? ' <span class="badge">beta</span>' : ''}</b><span class="rgb-h-act"><button class="link small" data-rgb="refresh" ${r.busy ? 'disabled' : ''}>${r.busy ? r.busyLabel : r.quietRun ? 'Updating…' : r.data.cached ? 'Last saved · Refresh' : 'Refresh'}</button><button class="link small rgb-manage" data-rgb="hub">Activity & tools ›</button></span></div>
+      <div class="list-h"><b>RGB${r.isMain ? ' <span class="badge">beta</span>' : ''}${RgbHome.cloudChip(r)}</b><span class="rgb-h-act"><button class="link small" data-rgb="refresh" ${r.busy ? 'disabled' : ''}>${r.busy ? r.busyLabel : r.quietRun ? 'Updating…' : r.data.cached ? 'Last saved · Refresh' : 'Refresh'}</button><button class="link small rgb-manage" data-rgb="hub">Activity & tools ›</button></span></div>
       <div class="rgb-top">${feeRow}${listingsRow(r)}</div>
       ${tabs}
       <div class="rgb-rows">${tab === 'nft' ? nftRows(r, cols) : tokRows}</div>

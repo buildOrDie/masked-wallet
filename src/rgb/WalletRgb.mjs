@@ -1164,13 +1164,14 @@ export class WalletRgb {
    * saved newer data, the last save failed, the server out of reach, not saved yet); off = switched off.
    */
   cloudStatus() {
-    if (!this.cloudOn) return { tone: 'off', label: 'RGB cloud backup: off' };
-    if (this.elsewhere) return { tone: 'warn', label: 'RGB is in use in another browser or device. Tap to use it here' };
-    if (this.cloud?.conflict) return { tone: 'warn', label: 'RGB cloud backup: another copy saved newer data. Tap to settle it' };
-    if (this.cloud?.error) return { tone: 'warn', label: 'RGB cloud backup: not saved. Tap to see why' };
-    if (this.cloudCheck && !this.cloudCheck.ok) return { tone: 'warn', label: 'RGB cloud backup: server out of reach' };
-    if (this.cloud?.saving) return { tone: 'ok', label: 'RGB cloud backup: saving…' };
-    return this.cloudAt ? { tone: 'ok', label: 'RGB cloud backup: saved' } : { tone: 'warn', label: 'RGB cloud backup: not saved yet' };
+    // short: the word on the RGB section's chip (2.32.35: in the RGB section, not the wallet's header)
+    if (!this.cloudOn) return { tone: 'off', short: 'Backup off', label: 'RGB cloud backup: off' };
+    if (this.elsewhere) return { tone: 'warn', short: 'In use elsewhere', label: 'RGB is in use in another browser or device. Tap to use it here' };
+    if (this.cloud?.conflict) return { tone: 'warn', short: 'Check backup', label: 'RGB cloud backup: another copy saved newer data. Tap to settle it' };
+    if (this.cloud?.error) return { tone: 'warn', short: 'Not saved', label: 'RGB cloud backup: not saved. Tap to see why' };
+    if (this.cloudCheck && !this.cloudCheck.ok) return { tone: 'warn', short: 'Offline', label: 'RGB cloud backup: server out of reach' };
+    if (this.cloud?.saving) return { tone: 'ok', short: 'Saving…', label: 'RGB cloud backup: saving…' };
+    return this.cloudAt ? { tone: 'ok', short: 'Backed up', label: 'RGB cloud backup: saved' } : { tone: 'warn', short: 'Not saved yet', label: 'RGB cloud backup: not saved yet' };
   }
   /**
    * 2.32.34: when another copy saved newer data, MASKED looks at that backup once and says which button is right, so
@@ -1850,7 +1851,7 @@ export class WalletRgb {
       case 'hub': state.view = 'rgbwallet'; return app.render();
       // the header's cloud light: straight to the backup
       case 'cloudDot':
-        if (this.elsewhere) { state.view = 'home'; return app.render(); }
+        if (this.elsewhere) return this.action('useHere');
         state.view = 'rgbwallet'; state.f.rgbHub = 'backup'; if (this.cloud?.conflict) this.adviseConflict().catch(() => {}); return app.render();
       // 2.32.35: RGB moves to this browser: the lease first (the other copy stops within a minute), then the latest backup
       case 'useHere': return this.run(async () => {

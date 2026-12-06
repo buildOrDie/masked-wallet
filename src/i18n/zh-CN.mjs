@@ -1601,4 +1601,12 @@ export const ZH_CN = {
   "MASKED couldn't reach the RGB backup server. Try again in a minute.": "MASKED 连接不到 RGB 备份服务器。请一分钟后再试。",
   "RGB is here now. One choice is left: see Backup": "RGB 现在在这里使用。还有一个选择要做：请看「备份」",
   "RGB is in use here now": "RGB 现在在这里使用",
+  "Backup off": "备份已关",
+  "In use elsewhere": "在别处使用中",
+  "Check backup": "检查备份",
+  "Not saved": "未保存",
+  "Offline": "离线",
+  "Saving…": "正在保存…",
+  "Backed up": "已备份",
+  "Not saved yet": "尚未保存",
 };
