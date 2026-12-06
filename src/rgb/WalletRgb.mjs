@@ -204,6 +204,7 @@ export class WalletRgb {
     this.noteSeen(latest);
     if (latest > this.cloudVersion && await this.ownUpload(latest)) return false;
     if (latest > this.cloudVersion) {
+      setTimeout(() => this.adviseConflict().catch(() => {}), 0);
       this.cloud = { ...this.cloud, conflict: latest, error: 'A newer RGB cloud backup was saved from another browser. Use RGB in one browser at a time.' };
       this.app.render?.();
       return true;
@@ -1091,6 +1092,33 @@ export class WalletRgb {
    * holds NFTs; `tokens` = fungible tokens this browser holds, which the inspection can't check at all. Any of the
    * three is shown before anything is replaced. Nothing held: nothing to ask.
    */
+  /**
+   * 2.32.34: the cloud backup in one word for the header light. ok = on and saved; warn = needs attention (another copy
+   * saved newer data, the last save failed, the server out of reach, not saved yet); off = switched off.
+   */
+  cloudStatus() {
+    if (!this.cloudOn) return { tone: 'off', label: 'RGB cloud backup: off' };
+    if (this.cloud?.conflict) return { tone: 'warn', label: 'RGB cloud backup: another copy saved newer data. Tap to settle it' };
+    if (this.cloud?.error) return { tone: 'warn', label: 'RGB cloud backup: not saved. Tap to see why' };
+    if (this.cloudCheck && !this.cloudCheck.ok) return { tone: 'warn', label: 'RGB cloud backup: server out of reach' };
+    if (this.cloud?.saving) return { tone: 'ok', label: 'RGB cloud backup: saving…' };
+    return this.cloudAt ? { tone: 'ok', label: 'RGB cloud backup: saved' } : { tone: 'warn', label: 'RGB cloud backup: not saved yet' };
+  }
+  /**
+   * 2.32.34: when another copy saved newer data, MASKED looks at that backup once and says which button is right, so
+   * nobody has to work it out: it lacks NFTs this browser holds → keep this browser's; it has them all → load it.
+   */
+  async adviseConflict() {
+    const v = Number(this.cloud?.conflict) || 0;
+    if (!v || this.advice?.version === v) return;
+    this.advice = { version: v, pending: true };
+    try {
+      const found = await this.cloudFind();
+      const c = found ? await this.loadCheck(found.backup) : null;
+      this.advice = { version: v, pick: !c ? '' : c.list.length ? 'keep' : c.unknown ? '' : 'load', missing: c?.list || [] };
+    } catch { this.advice = { version: v, pick: '' }; }
+    this.app.render();
+  }
   async loadCheck(backup) {
     const name = (a) => String(a.name || a.ticker || a.assetId.slice(0, 14));
     const nfts = this.nfts();
@@ -1731,6 +1759,8 @@ export class WalletRgb {
       // Settings → RGB → Instant listings: cancel one here, also one the market doesn't show (asks once first)
       case 'listings': this.cancelAsk = null; state.view = 'rgblist'; return app.render();
       case 'hub': state.view = 'rgbwallet'; return app.render();
+      // the header's cloud light: straight to the backup
+      case 'cloudDot': state.view = 'rgbwallet'; state.f.rgbHub = 'backup'; if (this.cloud?.conflict) this.adviseConflict().catch(() => {}); return app.render();
       case 'homeTab': state.f.rgbHome = arg === 'nft' ? 'nft' : 'tok'; this.homeTab = state.f.rgbHome; return app.render();
       case 'hubTab':
         state.f.rgbHub = ['activity', 'locked', 'backup'].includes(arg) ? arg : 'activity';

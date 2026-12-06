@@ -82,3 +82,27 @@ test('udaIdsIn: the NFTs a backup knows, read only; an engine without it: null',
   old.w = {};
   assert.equal(old.udaIdsIn(new Uint8Array(1), 'pw'), null);
 });
+
+test('cloud light and one-choice conflict (2.32.34): the light says the state; the conflict box recommends one button', async () => {
+  const { r } = wallet({ inBackup: ['rgb:a'] });
+  Object.defineProperty(r, 'cloudAt', { value: 1, writable: true }); r.cloud = { ...r.cloud, conflict: 0, error: '' };
+  assert.equal(r.cloudStatus().tone, 'ok');
+  r.cloud = { ...r.cloud, conflict: 7, error: 'newer' };
+  assert.equal(r.cloudStatus().tone, 'warn');
+  Object.defineProperty(r, 'cloudOn', { value: false, writable: true, configurable: true }); assert.equal(r.cloudStatus().tone, 'off'); r.cloudOn = true;
+  // the other copy lacks SecretWiz #1842: keep this browser's, first
+  r.cloudFind = async () => ({ version: 7, backup: {} });
+  await r.adviseConflict();
+  assert.equal(r.advice.pick, 'keep');
+  let html = RgbSettings.conflict(r);
+  assert.match(html, /Recommended: keep this browser's RGB/); assert.match(html, /SecretWiz #1842/);
+  assert.ok(html.indexOf('cloudReplace') < html.indexOf('cloudLoad'), 'keep comes first');
+  assert.match(html, /btn primary wide" data-rgb="cloudReplace"/);
+  // it has them all: load it, first
+  r.service.nftIdsIn = async () => ['rgb:a', 'rgb:b'];
+  r.cloud = { ...r.cloud, conflict: 8 };
+  await r.adviseConflict();
+  html = RgbSettings.conflict(r);
+  assert.equal(r.advice.pick, 'load'); assert.match(html, /Recommended: load the newer backup/);
+  assert.ok(html.indexOf('cloudLoad') < html.indexOf('cloudReplace'));
+});

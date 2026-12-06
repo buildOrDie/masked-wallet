@@ -127,6 +127,13 @@ export class Screen {
     const sh = side.get() === 'shielded';
     const keys = account.keys, multi = keys?.source === 'mnemonic' && keys.rootFp;
     const name = multi ? this.app.accounts.name(keys.rootFp, keys.index) : '';
+    // the RGB cloud backup light (2.32.34): while RGB is open on this network
+    const dot = $('#cloudDot');
+    if (dot) {
+      const c = !gate && state.view !== 'approve' && this.app.rgb?.ready ? this.app.rgb.cloudStatus() : null;
+      dot.hidden = !c;
+      if (c) { dot.className = `icon-btn hdr-lock cloud-dot ${c.tone}`; const t = tr(c.label); dot.title = t; dot.setAttribute('aria-label', t); }
+    }
     $('#acctShort').innerHTML = trHtml(addr
       ? `${multi ? `<button class="acct-name" data-go="accounts" title="Switch account"><span>${esc(name)}</span>${I.chev}</button>` : ''}<button class="acct-addr ${sh ? 'sh' : ''}" data-copy="${esc(addr)}" title="Copy your ${sh ? 'Shielded' : 'Public'} address">${sh ? I.shieldPlain : ''}<span>${esc(short(addr, 6))}</span>${I.copy}</button>`
       : esc(gate ? (state.lockState === 'locked' ? 'Locked' : 'Set up') : account.keys ? (account.keys.source === 'example' ? 'Demo wallet' : 'Account 1') : 'No wallet'));

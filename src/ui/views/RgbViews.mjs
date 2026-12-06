@@ -741,6 +741,23 @@ export class RgbSettings {
       <p class="muted small">Signed once, bought any time, even with MASKED closed. See them all and cancel one in Your listings.</p>
       <button class="btn ghost wide" data-rgb="listings">Open Your listings</button></div>`;
   }
+  /**
+   * Another copy saved newer RGB data (2.32.34: one clear choice). MASKED has looked at that backup: it says which
+   * button is right and puts it first; the other stays below. Not looked at yet (or it couldn't tell): both, as before.
+   */
+  static conflict(r) {
+    if (r.loadLoses) return RgbSettings.loadLoses(r);
+    const a = r.advice?.version === Number(r.cloud.conflict) ? r.advice : null;
+    const keep = `<button class="btn ${a?.pick === 'keep' ? 'primary' : 'ghost'} wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Keep this browser's RGB</button>`;
+    const load = `<button class="btn ${a?.pick === 'load' ? 'primary' : 'ghost'} wide" data-rgb="cloudLoad" ${r.busy ? 'disabled' : ''}>Load the newer backup</button>`;
+    if (!a || a.pending) return `<p class="muted small">Another copy of MASKED with this recovery phrase (another browser or profile, a second MASKED extension, or the phone app) saved newer RGB data. Moving tokens is paused here until this is settled.</p>
+      <p class="muted small">${a?.pending ? 'Checking which one has your NFTs…' : 'MASKED checks which one has your NFTs before anything is replaced.'}</p>${load}${keep}`;
+    if (a.pick === 'keep') return `<p class="small"><b>Recommended: keep this browser's RGB.</b> The other copy's backup doesn't have ${a.missing.length === 1 ? 'this NFT' : `these ${a.missing.length} NFTs`} that this browser holds: ${esc(a.missing.map((x) => x.name).join(', '))}.</p>
+      <p class="muted small">Then close MASKED in the other browser or on the other device, so it doesn't save over this again.</p>${keep}${load}`;
+    if (a.pick === 'load') return `<p class="small"><b>Recommended: load the newer backup.</b> It has every NFT this browser holds, plus what the other copy did since.</p>
+      <p class="muted small">Then use MASKED in one place only, so the two copies don't save over each other.</p>${load}${keep}`;
+    return `<p class="muted small">Another copy of MASKED with this recovery phrase saved newer RGB data, and MASKED couldn't compare the two. If this browser has your latest purchases, keep it; otherwise load the newer backup. MASKED still checks before anything is replaced.</p>${keep}${load}`;
+  }
   /** Settings → RGB → cloud backup: status, and the switch. */
   static cloud(r) {
     if (!r.cloudOn) return `<div class="cloud-box"><div class="cloud-h"><b>Cloud backup</b><span class="muted small">off</span></div>
@@ -754,9 +771,7 @@ export class RgbSettings {
     return `<div class="cloud-box"><div class="cloud-h"><b>Cloud backup (encrypted)</b><span class="small ${r.cloud.error ? 'warn' : 'muted'}">${state}</span></div>
       <p class="muted small">Saved after every RGB change. It's encrypted in this browser with keys from your recovery phrase, then signed, so MASKED's server only stores data it can't read or change. A new browser with the same phrase restores it when you turn on RGB.</p>
       ${r.cloud.error ? `<p class="msg warn" role="status">${esc(r.cloud.error)}</p>
-        ${r.cloud.conflict ? `<p class="muted small">Another copy of MASKED with this recovery phrase (another browser or profile, a second MASKED extension, or the phone app) saved newer RGB data. Moving tokens is paused here until this is settled. Usually the other copy is the up-to-date one: load its backup here. Only if this copy has your latest RGB tokens, make it the backup instead. MASKED checks first that the newer backup has every NFT this browser holds.</p>
-          ${r.loadLoses ? RgbSettings.loadLoses(r) : `<button class="btn primary wide" data-rgb="cloudLoad" ${r.busy ? 'disabled' : ''}>Load the newer backup</button>`}
-          <button class="btn ghost wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Use this browser's RGB as the backup</button>`
+        ${r.cloud.conflict ? RgbSettings.conflict(r)
           : `<button class="btn ghost wide" data-rgb="cloudRetry" ${r.busy ? 'disabled' : ''}>Try again</button>`}` : ''}
       ${RgbSettings.cloudVersions(r)}
       <button class="btn ghost wide" data-rgb="cloudOff" ${r.busy ? 'disabled' : ''}>Switch off cloud backup</button></div>`;
