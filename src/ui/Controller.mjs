@@ -1,4 +1,5 @@
 import { rgbFundParts } from '../rgb/WalletRgb.mjs';
+import { nftPicLoaded } from './views/RgbViews.mjs';
 // User input: one listener per event type on the document, routed by data attributes (data-go, data-set,
 // data-tok, …) and by button id. Each handler changes state through the app's services and re-renders.
 import { copyText } from './copy.mjs';
@@ -40,6 +41,8 @@ export class Controller {
     doc.addEventListener('input', (e) => this.onInput(e));
     doc.addEventListener('change', (e) => this.onChange(e));
     doc.addEventListener('click', (e) => this.onClick(e));
+    // 2.32.35: NFT pictures: pixel art drawn with sharp pixels (load doesn't bubble: caught on the way down)
+    doc.addEventListener('load', (e) => nftPicLoaded(/** @type {any} */ (e.target)), true);
     doc.addEventListener('keydown', (e) => { if (e.key === 'Enter' && /** @type {any} */ (e.target).id === 'pwUnlock') this.app.lock.unlock(); });
   }
 

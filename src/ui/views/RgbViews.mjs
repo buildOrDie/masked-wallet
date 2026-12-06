@@ -280,10 +280,20 @@ export function listingsRow(r) {
     <span class="bal-amt"><b>${open.length}</b><span>open</span></span><span class="chev">›</span></button>`;
 }
 
+/**
+ * 2.32.35: pixel art stays sharp. A picture whose file is small (at most 256 px wide, like SecretWiz's) is drawn with
+ * hard pixels when it's shown bigger; photos and large art stay smooth. Known once loaded (nftPicLoaded), then at once.
+ */
+const PIXEL_ART = new Set();
+const PIXEL_MAX = 256;
+export function nftPicLoaded(img) {
+  if (!img?.classList?.contains('nft-img') || !img.naturalWidth) return;
+  if (img.naturalWidth <= PIXEL_MAX && img.naturalHeight <= PIXEL_MAX) { PIXEL_ART.add(img.getAttribute('src') || ''); img.classList.add('px'); }
+}
 /** An NFT's picture: the image once loaded from the transfer server (and checked), its number meanwhile. */
 export function nftPic(r, a, big = false) {
   const url = r.nftImg(a);
-  return url ? `<img class="nft-img${big ? ' big' : ''}" src="${esc(url)}" alt="${esc(a.name)}">`
+  return url ? `<img class="nft-img${big ? ' big' : ''}${PIXEL_ART.has(url) ? ' px' : ''}" src="${esc(url)}" alt="${esc(a.name)}">`
     : `<span class="nft-img ph${big ? ' big' : ''}">${esc((a.name.match(/#\s*\d+/) || [a.ticker])[0])}</span>`;
 }
 
