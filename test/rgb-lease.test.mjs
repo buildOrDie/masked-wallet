@@ -186,3 +186,18 @@ test('RGB balance line (2.32.35): says what it is ready for and which button hel
   assert.equal(RgbHome.readyCoins({ data: { coins: [{ sats: 20000, confirmed: true }, { sats: 20000, confirmed: false }, { sats: 9000, confirmed: true }, { sats: 30000, confirmed: true, justSpent: true }] } }, 16000), 1);
   assert.equal(RgbHome.readyCoins({ data: {} }, 16000), null);
 });
+
+test('open invoices here (2.32.37): never loaded over by themselves; the advice is to keep this browser', async () => {
+  globalThis.localStorage = mem();
+  const s = server();
+  const t = settleable({ loadCheck: async () => ({ list: [], unknown: false, tokens: [], waiting: 2 }) });
+  const r = await withConflict(s, t.extra);
+  assert.equal(await r.settleNow(), false);
+  assert.deepEqual(t.log, []);
+  assert.equal(WalletRgb.asks({ list: [], unknown: false, tokens: [], waiting: 1 }), true);
+  r.adviseConflict = WalletRgb.prototype.adviseConflict;
+  r.service.wallet = { canRecoverNfts: true };
+  await r.adviseConflict();
+  assert.equal(r.advice.pick, 'keep');
+  assert.equal(r.advice.waiting, 2);
+});

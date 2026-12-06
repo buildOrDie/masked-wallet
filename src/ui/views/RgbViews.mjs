@@ -739,7 +739,7 @@ export class RgbSettings {
   /** 2.32.31: a load would hide NFTs this browser holds (the backup doesn't know them): say which, before it happens. */
   static loadLoses(r) {
     const l = r.loadLoses;
-    if (!l || !(l.list?.length || l.unknown || l.tokens?.length)) return '';
+    if (!l || !(l.list?.length || l.unknown || l.tokens?.length || l.waiting)) return '';
     const names = (l.list || []).map((a) => esc(a.name)).join(', ');
     const lost = l.list?.length ? `<b>${l.list.length === 1 ? 'That backup doesn\'t have 1 of your NFTs' : `That backup doesn't have ${l.list.length} of your NFTs`}</b>
       <p class="small">${names}</p>
@@ -748,7 +748,8 @@ export class RgbSettings {
       <p class="muted small">It may not have every NFT this browser holds. Loading it could take some out of this wallet. Keep this browser's RGB unless you know that backup is the newer one.</p>`
       : `<b>Loading replaces this browser's RGB</b>`;
     const toks = l.tokens?.length ? `<p class="muted small">MASKED can't check token balances in a backup. This browser holds ${esc(l.tokens.map((a) => a.name).join(', '))}: after loading, their balances are the backup's.</p>` : '';
-    return `<div class="cloud-box rgb-ask" role="alert">${lost}${toks}
+    const inv = l.waiting ? `<p class="small"><b>${l.waiting === 1 ? 'An invoice made here is still open' : `${l.waiting} invoices made here are still open`}</b></p><p class="muted small">Only this browser can receive what's paid to ${l.waiting === 1 ? 'it' : 'them'}. Loading another backup would lose those payments. Keep this browser's RGB.</p>` : '';
+    return `<div class="cloud-box rgb-ask" role="alert">${inv}${l.list?.length || l.unknown || l.tokens?.length ? lost : ''}${toks}
       <button class="btn primary wide" data-rgb="cloudReplace" ${r.busy ? 'disabled' : ''}>Keep this browser's RGB</button>
       <button class="btn ghost wide" data-rgb="${l.then}" data-rgb-arg="anyway" ${r.busy ? 'disabled' : ''}>Load anyway</button>
       <button class="btn ghost wide" data-rgb="loadLosesClose">Not now</button></div>`;
@@ -803,6 +804,8 @@ export class RgbSettings {
     // 2.32.35: NFTs only this browser has: the newer backup, with them added back (nothing from either copy is dropped)
     if (a.pick === 'both') return `<p class="small"><b>Recommended: bring both together.</b> MASKED loads the newer backup, then adds back ${a.missing.length === 1 ? 'the NFT' : `the ${a.missing.length} NFTs`} only this browser holds: ${esc(a.missing.map((x) => x.name).join(', '))}.</p>
       <p class="muted small">Then use MASKED in one place at a time: the other copy now waits while this one is in use.</p><button class="btn primary wide" data-rgb="cloudBoth" ${r.busy ? 'disabled' : ''}>Bring both together</button>${keep.replace(' primary ', ' ghost ')}${load}`;
+    if (a.pick === 'keep' && a.waiting) return `<p class="small"><b>Recommended: keep this browser's RGB.</b> ${a.waiting === 1 ? 'An invoice made here is' : `${a.waiting} invoices made here are`} still waiting for payment. Only this browser can receive what's paid to ${a.waiting === 1 ? 'it' : 'them'}: loading the other backup would lose it.</p>
+      <p class="muted small">Tap Refresh under Your invoices first, then keep this browser's RGB. NFTs the other copy received can be brought back afterwards: Settings → RGB → Recover missing NFTs.</p>${keep}${load}`;
     if (a.pick === 'keep') return `<p class="small"><b>Recommended: keep this browser's RGB.</b> The other copy's backup doesn't have ${a.missing.length === 1 ? 'this NFT' : `these ${a.missing.length} NFTs`} that this browser holds: ${esc(a.missing.map((x) => x.name).join(', '))}.</p>
       <p class="muted small">Then close MASKED in the other browser or on the other device, so it doesn't save over this again.</p>${keep}${load}`;
     if (a.pick === 'load') return `<p class="small"><b>Recommended: load the newer backup.</b> It has every NFT this browser holds, plus what the other copy did since.</p>

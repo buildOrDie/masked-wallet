@@ -363,6 +363,10 @@ test('RGB mainnet cloud backup: on by default, saved after changes, restored in 
   assert.deepEqual(opened, [], 'the first tap only asks');
   assert.match(app.ui.views.settings.render(), /aren't in it[\s\S]*data-rgb="cloudLoadVersionYes"/);
   await r.action('cloudLoadVersionYes');
+  // 2.32.37: an invoice made here is still open: asked again (loading would lose what's paid to it), then loaded on purpose
+  assert.ok(r.loadLoses?.waiting >= 1, 'the open invoice is named before anything is replaced');
+  assert.match(app.ui.views.settings.render(), /invoice made here is still open|invoices made here are still open/);
+  await r.action('cloudLoadVersionYes', 'anyway');
   assert.equal(opened[0].ciphertext, 'state-old');
   assert.equal(store.get(id).version, 4, 'saved above the latest (3), not as 2');
   assert.equal(r.cloudVersion, 4);

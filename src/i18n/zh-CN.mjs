@@ -1620,4 +1620,12 @@ export const ZH_CN = {
   "Ready to buy 1 NFT now.": "现在可以购买 1 个 NFT。",
   "Ready to buy up to {0} NFTs at once.": "现在一次最多可以购买 {0} 个 NFT。",
   "Each purchase needs a coin of its own: tap Split for buying to buy up to {0} at once.": "每次购买都需要一个单独的币：点「拆分以便购买」，就能一次最多买 {0} 个。",
+  // 2.32.37: open invoices keep this browser
+  "An invoice made here is still waiting for payment. Only this browser can receive what's paid to it: loading the other backup would lose it.": "这里创建的一个收款请求还在等待付款。只有这个浏览器能收到付给它的东西：载入另一个备份会丢失它。",
+  "{0} invoices made here are still waiting for payment. Only this browser can receive what's paid to them: loading the other backup would lose it.": "这里创建的 {0} 个收款请求还在等待付款。只有这个浏览器能收到付给它们的东西：载入另一个备份会丢失它们。",
+  "Tap Refresh under Your invoices first, then keep this browser's RGB. NFTs the other copy received can be brought back afterwards: Settings → RGB → Recover missing NFTs.": "请先在「你的收款请求」下点「刷新」，然后保留这个浏览器的 RGB。另一个副本收到的 NFT 之后可以找回：设置 → RGB → 找回缺失的 NFT。",
+  "An invoice made here is still open": "这里创建的一个收款请求还没完成",
+  "{0} invoices made here are still open": "这里创建的 {0} 个收款请求还没完成",
+  "Only this browser can receive what's paid to it. Loading another backup would lose those payments. Keep this browser's RGB.": "只有这个浏览器能收到付给它的东西。载入另一个备份会丢失这些付款。请保留这个浏览器的 RGB。",
+  "Only this browser can receive what's paid to them. Loading another backup would lose those payments. Keep this browser's RGB.": "只有这个浏览器能收到付给它们的东西。载入另一个备份会丢失这些付款。请保留这个浏览器的 RGB。",
 };

@@ -1186,7 +1186,8 @@ export class WalletRgb {
       const c = found ? await this.loadCheck(found.backup) : null;
       // 2.32.35: NFTs only this browser has: the newer backup is loaded and they're added back to it (both together)
       const merge = !!this.service?.wallet?.canRecoverNfts;
-      this.advice = { version: v, pick: !c ? '' : c.list.length ? (merge ? 'both' : 'keep') : c.unknown ? '' : 'load', missing: c?.list || [] };
+      // 2.32.37: open invoices here: keep this browser (loading would lose what's paid to them)
+      this.advice = { version: v, pick: !c ? '' : c.waiting ? 'keep' : c.list.length ? (merge ? 'both' : 'keep') : c.unknown ? '' : 'load', missing: c?.list || [], waiting: c?.waiting || 0 };
     } catch { this.advice = { version: v, pick: '' }; }
     this.app.render();
   }
@@ -1195,15 +1196,19 @@ export class WalletRgb {
     const nfts = this.nfts();
     const tokens = Object.entries(this.data?.groups || {}).filter(([k]) => k !== 'uda').flatMap(([, list]) => list || [])
       .filter((a) => a?.assetId && (Number(a.balance?.future) > 0 || Number(a.balance?.settled) > 0)).map((a) => ({ assetId: a.assetId, name: name(a) }));
-    if (!nfts.length) return { list: [], unknown: false, tokens };
+    // 2.32.37: invoices made here and still open: only this browser can receive what's paid to them (another copy never
+    // saw them), so loading another backup would lose those payments
+    let waiting = 0;
+    try { waiting = this.invoices().filter((x) => this.invoiceStatus(x).key === 'waiting').length; } catch { waiting = 0; }
+    if (!nfts.length) return { list: [], unknown: false, tokens, waiting };
     let ids = null;
     try { ids = await this.service?.nftIdsIn?.(backup); } catch { ids = null; }
-    if (!Array.isArray(ids)) return { list: [], unknown: true, tokens };
+    if (!Array.isArray(ids)) return { list: [], unknown: true, tokens, waiting };
     const has = new Set(ids);
-    return { list: nfts.filter((a) => !has.has(a.assetId)).map((a) => ({ assetId: a.assetId, name: name(a) })), unknown: false, tokens };
+    return { list: nfts.filter((a) => !has.has(a.assetId)).map((a) => ({ assetId: a.assetId, name: name(a) })), unknown: false, tokens, waiting };
   }
   /** A load check that needs the person's word first. */
-  static asks(c) { return !!(c && (c.list.length || c.unknown || c.tokens.length)); }
+  static asks(c) { return !!(c && (c.list.length || c.unknown || c.tokens.length || c.waiting)); }
   async keepReplacedNfts() {
     try {
       const replaced = this.service?.beforeLoad?.(0);
@@ -1710,7 +1715,7 @@ export class WalletRgb {
         const found = await this.cloudFind();
         if (!found) throw new Error('No RGB cloud backup was found.');
         const c = await this.loadCheck(found.backup);
-        if (arg !== 'anyway' && (c.unknown || c.tokens.length)) { this.loadLoses = { ...c, list: [], then: 'cloudBoth' }; return; }
+        if (arg !== 'anyway' && (c.unknown || c.tokens.length || c.waiting)) { this.loadLoses = { ...c, list: [], then: 'cloudBoth' }; return; }
         this.loadLoses = null;
         await this.close();
         this.phase = 'opening'; app.render();
