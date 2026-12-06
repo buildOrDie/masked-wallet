@@ -179,6 +179,10 @@ export class RgbHome {
       : r.isMain && !r.cloudOn && r.service?.backupRequired
         ? `<button class="hint hint-cta" data-rgb="backup" ${r.busy ? 'disabled' : ''}><span class="hint-ic">${I.check}</span><span><b>Save your RGB backup</b><span>${r.service?.everBackedUp ? 'Something changed since your last backup. Save a new one to keep it.' : 'Needed once before you use RGB. Your recovery phrase alone can\'t bring RGB tokens back.'}</span></span><span class="chev">›</span></button>`
         : '';
+    // 2.32.35: another browser or device with this wallet uses RGB now: one tap moves it here (the latest backup first)
+    const elsewhere = r.elsewhere
+      ? `<button class="hint hint-cta warn-cta" data-rgb="useHere" ${r.busy ? 'disabled' : ''}><span class="hint-ic">${I.check}</span><span><b>Use RGB here</b><span>RGB is in use in another browser or device with this wallet, so balances here may be behind. One tap moves it here: MASKED loads the latest backup first, and the other copy waits.</span></span><span class="chev">›</span></button>`
+      : '';
     const unit = r.isMain ? 'BTC' : 'tBTC';
     const fund = settled + pending < RGB_LOW_BTC
       ? `<button class="hint hint-cta" data-rgb="fund"><span class="hint-ic">${I.recv}</span><span><b>Add to your RGB balance</b><span>Buying RGB tokens and their network fees are paid from your RGB balance. Add some from your Bitcoin balance.</span></span><span class="chev">›</span></button>`
@@ -220,7 +224,7 @@ export class RgbHome {
     const tabs = cols.length ? `<div class="seg rgb-tabs" role="radiogroup">
         <button role="radio" aria-checked="${tab === 'tok'}" data-rgb="homeTab" data-rgb-arg="tok">Tokens <span class="muted">${list.length}</span></button>
         <button role="radio" aria-checked="${tab === 'nft'}" data-rgb="homeTab" data-rgb-arg="nft">NFTs <span class="muted">${nftCount}</span></button></div>` : '<div class="rgb-sub">Tokens</div>';
-    return `${backupDue}${fund}<section class="rgb-mod">
+    return `${elsewhere}${elsewhere ? '' : backupDue + fund}<section class="rgb-mod">
       <div class="list-h"><b>RGB${r.isMain ? ' <span class="badge">beta</span>' : ''}</b><span class="rgb-h-act"><button class="link small" data-rgb="refresh" ${r.busy ? 'disabled' : ''}>${r.busy ? r.busyLabel : r.quietRun ? 'Updating…' : r.data.cached ? 'Last saved · Refresh' : 'Refresh'}</button><button class="link small rgb-manage" data-rgb="hub">Activity & tools ›</button></span></div>
       <div class="rgb-top">${feeRow}${listingsRow(r)}</div>
       ${tabs}
@@ -752,6 +756,9 @@ export class RgbSettings {
     const load = `<button class="btn ${a?.pick === 'load' ? 'primary' : 'ghost'} wide" data-rgb="cloudLoad" ${r.busy ? 'disabled' : ''}>Load the newer backup</button>`;
     if (!a || a.pending) return `<p class="muted small">Another copy of MASKED with this recovery phrase (another browser or profile, a second MASKED extension, or the phone app) saved newer RGB data. Moving tokens is paused here until this is settled.</p>
       <p class="muted small">${a?.pending ? 'Checking which one has your NFTs…' : 'MASKED checks which one has your NFTs before anything is replaced.'}</p>${load}${keep}`;
+    // 2.32.35: NFTs only this browser has: the newer backup, with them added back (nothing from either copy is dropped)
+    if (a.pick === 'both') return `<p class="small"><b>Recommended: bring both together.</b> MASKED loads the newer backup, then adds back ${a.missing.length === 1 ? 'the NFT' : `the ${a.missing.length} NFTs`} only this browser holds: ${esc(a.missing.map((x) => x.name).join(', '))}.</p>
+      <p class="muted small">Then use MASKED in one place at a time: the other copy now waits while this one is in use.</p><button class="btn primary wide" data-rgb="cloudBoth" ${r.busy ? 'disabled' : ''}>Bring both together</button>${keep.replace(' primary ', ' ghost ')}${load}`;
     if (a.pick === 'keep') return `<p class="small"><b>Recommended: keep this browser's RGB.</b> The other copy's backup doesn't have ${a.missing.length === 1 ? 'this NFT' : `these ${a.missing.length} NFTs`} that this browser holds: ${esc(a.missing.map((x) => x.name).join(', '))}.</p>
       <p class="muted small">Then close MASKED in the other browser or on the other device, so it doesn't save over this again.</p>${keep}${load}`;
     if (a.pick === 'load') return `<p class="small"><b>Recommended: load the newer backup.</b> It has every NFT this browser holds, plus what the other copy did since.</p>

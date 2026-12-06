@@ -5,6 +5,9 @@ import { Keyring } from '../wallet/Keyring.mjs';
 import { CLOUD_KEY, RgbCloud, cloudKeys, seal, open as openCloud, sealContract, openContract } from './cloud.mjs';
 
 /** Shown when another copy of this wallet saved newer RGB data than this one has. */
+/** 2.32.35: another copy of this wallet uses RGB right now (it holds the lease). */
+export const RGB_ELSEWHERE_MSG = 'RGB is in use in another browser or device with this wallet. Tap "Use RGB here" on Home to move it here: MASKED loads the latest RGB backup first.';
+export const RGB_SETTLED_MSG = 'RGB was just updated from your other browser or device. Check it and tap again.';
 export const RGB_CONFLICT_MSG = 'This wallet\'s RGB is also open in another copy of MASKED (another browser or profile, a second MASKED extension, or the phone app), and that copy saved newer RGB data. Moving tokens here could use outputs that copy already spent. Use RGB in that copy, or, if this one has your latest tokens, open Settings → RGB → cloud backup and make it the backup.';
 
 
@@ -192,9 +195,9 @@ export class WalletRgb {
    * recovery phrase) moved on: flag the conflict, so token moves pause and Settings offers to load it. Never throws.
    * @returns {Promise<boolean>} newer
    */
-  async checkCloudNewer() {
+  async checkCloudNewer({ quietCheck = false } = {}) {
     // nothing saved or loaded by this copy yet: nothing to compare with (the first save tells)
-    if (!this.cloudOn || !this.ready || !this.cloudVersion) return false;
+    if (!this.cloudOn || !this.ready || !this.cloudVersion || this.elsewhere) return false;
     let latest = 0;
     try { latest = await this.cloudApi.version((await this.cloudKeysNow()).id); } catch {
       // `at` = the last answer, or when the server first failed to answer: 10 minutes without one pauses token moves
@@ -204,7 +207,8 @@ export class WalletRgb {
     this.noteSeen(latest);
     if (latest > this.cloudVersion && await this.ownUpload(latest)) return false;
     if (latest > this.cloudVersion) {
-      setTimeout(() => this.adviseConflict().catch(() => {}), 0);
+      // 2.32.35: loaded by itself when that can't lose anything here; otherwise one recommended choice
+      if (!quietCheck) setTimeout(() => this.run(() => this.settleNow(), { quiet: true, wait: true }).finally(() => { if (this.cloud?.conflict) this.adviseConflict().catch(() => {}); }), 0);
       this.cloud = { ...this.cloud, conflict: latest, error: 'A newer RGB cloud backup was saved from another browser. Use RGB in one browser at a time.' };
       this.app.render?.();
       return true;
@@ -213,7 +217,15 @@ export class WalletRgb {
   }
   /** Before tokens move or new RGB state is made: stop if another copy of this wallet is newer. */
   async requireLatest() {
-    if (this.cloud?.conflict || await this.checkCloudNewer()) throw new Error(RGB_CONFLICT_MSG);
+    // 2.32.35: another device holds RGB (asked again when the last answer is over 30 s old)
+    if (this.cloudOn && this.ready && Date.now() - (this.lease?.at || 0) > 30_000) await this.leaseTick();
+    if (this.elsewhere) throw new Error(RGB_ELSEWHERE_MSG);
+    if (this.cloud?.conflict || await this.checkCloudNewer({ quietCheck: true })) {
+      // loaded here and now when that loses nothing; the step is tapped again on the updated wallet
+      if (await this.settleNow()) throw new Error(RGB_SETTLED_MSG);
+      this.adviseConflict().catch(() => {});
+      throw new Error(RGB_CONFLICT_MSG);
+    }
     // 2.32.33 (M-02): the server couldn't be asked for over 10 minutes: whether another copy moved on
     // is unknown, so tokens don't move yet (cloud backup switched off: nothing to compare with, as before)
     if (this.cloudOn && this.ready && this.cloudVersion && this.cloudCheck && !this.cloudCheck.ok && Date.now() - (this.cloudCheck.at || 0) > 10 * 60_000) {
@@ -273,7 +285,7 @@ export class WalletRgb {
   cloudKeysNow() { return cloudKeys(this.app.lock?.secret, this.profile.id); }
   /** Save to the cloud a few seconds after RGB changes (one upload for several changes). */
   scheduleCloud(ms = 4000) {
-    if (!this.cloudOn || !this.ready || this.cloud.conflict) return;
+    if (!this.cloudOn || !this.ready || this.cloud.conflict || this.elsewhere) return;
     if (this.cloud.error && Date.now() - this.cloud.last < 60000) return; // after a failure, wait a minute
     clearTimeout(this.cloudTimer);
     this.cloudTimer = setTimeout(() => {
@@ -695,6 +707,7 @@ export class WalletRgb {
       if (!this.data) { this.data = this.cachedSnapshot(); if (this.data) this.app.render?.(); }
       if (keyed) this.markKeyed();
       this.startTimer(); // its first tick also looks whether another copy saved newer RGB data
+      this.leaseTick().catch(() => {}); // 2.32.35: this device uses RGB now, unless another one does
     } catch (error) { await this.close(); throw error; }
     // Balances: a slow or busy server must not close RGB. Keep it open and retry with the minute timer.
     // Another MASKED window (the popup, or the last approval) refreshed under a minute ago and saved: this one starts
@@ -937,6 +950,9 @@ export class WalletRgb {
     clearInterval(this.timer);
     this.timer = setInterval(() => {
       if (!this.ready || this.busy || this.quietRun || document.visibilityState !== 'visible') return;
+      // 2.32.35: the lease, every minute while this window shows; in use elsewhere: no refresh, no backup from here
+      this.leaseTick().catch(() => {});
+      if (this.elsewhere) return;
       // every minute only while something is under way (a transfer, a listing going live, a purchase); otherwise every
       // 5 minutes. A refresh by another MASKED window counts. (Mainnet block servers: no needless requests.)
       const since = Date.now() - this.sharedRefreshAt();
@@ -1092,12 +1108,64 @@ export class WalletRgb {
    * holds NFTs; `tokens` = fungible tokens this browser holds, which the inspection can't check at all. Any of the
    * three is shown before anything is replaced. Nothing held: nothing to ask.
    */
+  // ---- 2.32.35: one device uses RGB at a time (a lease on the backup server), and conflicts settled by themselves ----
+  /** This browser's device name for the lease: random, kept in this browser only. */
+  get deviceId() {
+    try {
+      let d = localStorage.getItem('masked.rgb.device') || '';
+      if (!/^[0-9a-f]{32}$/.test(d)) { d = toHex(crypto.getRandomValues(new Uint8Array(16))); localStorage.setItem('masked.rgb.device', d); }
+      return d;
+    } catch { return (this.deviceOnce ||= toHex(crypto.getRandomValues(new Uint8Array(16)))); }
+  }
+  /** Another copy of this wallet holds RGB now (the server said so, and its lease hasn't run out). */
+  get elsewhere() { return !!(this.lease && !this.lease.mine && this.lease.device && this.lease.until > Date.now()); }
+  /**
+   * Claim or renew the lease (`take`: from another device, on purpose). The server can't be reached: nothing changes
+   * (the 10-minute rule of requireLatest still applies). Coming back from "elsewhere": the newer backup is looked at
+   * first, so this copy never works on old data.
+   * @param {'claim'|'take'} [mode]
+   */
+  async leaseTick(mode = 'claim') {
+    if (!this.cloudOn || !this.ready || !this.app.lock?.secret?.words || typeof this.cloudApi?.leasePut !== 'function') return this.lease;
+    const was = this.elsewhere;
+    try {
+      const r = await this.cloudApi.leasePut(await this.cloudKeysNow(), this.deviceId, mode);
+      this.lease = { ...r, at: Date.now() };
+    } catch { return this.lease; }
+    if (was !== this.elsewhere) this.app.render?.();
+    if (was && !this.elsewhere) { this.cloudCheckedAt = Date.now(); await this.checkCloudNewer(); }
+    return this.lease;
+  }
+  /**
+   * 2.32.35: another copy saved newer RGB data. When loading it can lose nothing here (it has every NFT this browser
+   * holds, this browser holds no other tokens, and nothing is under way here: no invoice waiting, no listing going live,
+   * no purchase unconfirmed), it's loaded without asking. Returns true when it was. Otherwise the choice stays.
+   */
+  async settleNow() {
+    const v = Number(this.cloud?.conflict) || 0;
+    if (!v || !this.ready || this.elsewhere || this.app.state?.view === 'approve' || this.underWay()) return false;
+    this.settleTried ||= new Set();
+    if (this.settleTried.has(v)) return false;
+    this.settleTried.add(v);
+    let found = null;
+    try { found = await this.cloudFind(); } catch { return false; }
+    if (!found || WalletRgb.asks(await this.loadCheck(found.backup))) return false;
+    await this.close();
+    this.phase = 'opening'; this.app.render?.();
+    await this.open(await this.walletKey(), found.backup, { replace: true });
+    this.cloudMark(found.version); this.service.backupSaved();
+    this.cloud = { ...this.cloud, error: '', conflict: 0 }; this.advice = null;
+    const kept = await this.keepReplacedNfts();
+    this.app.toast?.(`RGB updated from your other browser or device${kept}`, 5000);
+    return true;
+  }
   /**
    * 2.32.34: the cloud backup in one word for the header light. ok = on and saved; warn = needs attention (another copy
    * saved newer data, the last save failed, the server out of reach, not saved yet); off = switched off.
    */
   cloudStatus() {
     if (!this.cloudOn) return { tone: 'off', label: 'RGB cloud backup: off' };
+    if (this.elsewhere) return { tone: 'warn', label: 'RGB is in use in another browser or device. Tap to use it here' };
     if (this.cloud?.conflict) return { tone: 'warn', label: 'RGB cloud backup: another copy saved newer data. Tap to settle it' };
     if (this.cloud?.error) return { tone: 'warn', label: 'RGB cloud backup: not saved. Tap to see why' };
     if (this.cloudCheck && !this.cloudCheck.ok) return { tone: 'warn', label: 'RGB cloud backup: server out of reach' };
@@ -1115,7 +1183,9 @@ export class WalletRgb {
     try {
       const found = await this.cloudFind();
       const c = found ? await this.loadCheck(found.backup) : null;
-      this.advice = { version: v, pick: !c ? '' : c.list.length ? 'keep' : c.unknown ? '' : 'load', missing: c?.list || [] };
+      // 2.32.35: NFTs only this browser has: the newer backup is loaded and they're added back to it (both together)
+      const merge = !!this.service?.wallet?.canRecoverNfts;
+      this.advice = { version: v, pick: !c ? '' : c.list.length ? (merge ? 'both' : 'keep') : c.unknown ? '' : 'load', missing: c?.list || [] };
     } catch { this.advice = { version: v, pick: '' }; }
     this.app.render();
   }
@@ -1634,6 +1704,25 @@ export class WalletRgb {
         const kept = await this.keepReplacedNfts();
         app.toast(`Loaded the newer RGB backup: this browser is up to date${kept}`);
       });
+      // 2.32.35: both together: the newer backup is loaded, then the NFTs only this browser had are added back to it
+      case 'cloudBoth': return this.run(async () => {
+        const found = await this.cloudFind();
+        if (!found) throw new Error('No RGB cloud backup was found.');
+        const c = await this.loadCheck(found.backup);
+        if (arg !== 'anyway' && (c.unknown || c.tokens.length)) { this.loadLoses = { ...c, list: [], then: 'cloudBoth' }; return; }
+        this.loadLoses = null;
+        await this.close();
+        this.phase = 'opening'; app.render();
+        await this.open(await this.walletKey(), found.backup, { replace: true });
+        this.cloudMark(found.version); this.service.backupSaved();
+        this.cloud = { ...this.cloud, error: '', conflict: 0 }; this.advice = null;
+        const kept = await this.keepReplacedNfts();
+        const back = (kept.match(/Kept (\d+)/) || [])[1];
+        const short = c.list.length - (Number(back) || 0);
+        app.toast(short > 0
+          ? `Loaded the newer backup${kept}. ${short} NFT${short > 1 ? 's' : ''} still to add: Settings → RGB → Recover missing NFTs`
+          : `Both together: the newer backup, plus this browser's NFTs${kept}`, 7000);
+      });
       // Settings → RGB → Check against the chain: first look, then (a second tap) mark the spent outputs as spent
       // Settings → RGB → cloud backup → Earlier backups: the versions the server keeps, and loading one of them
       case 'cloudList': return this.run(async () => {
@@ -1760,7 +1849,16 @@ export class WalletRgb {
       case 'listings': this.cancelAsk = null; state.view = 'rgblist'; return app.render();
       case 'hub': state.view = 'rgbwallet'; return app.render();
       // the header's cloud light: straight to the backup
-      case 'cloudDot': state.view = 'rgbwallet'; state.f.rgbHub = 'backup'; if (this.cloud?.conflict) this.adviseConflict().catch(() => {}); return app.render();
+      case 'cloudDot':
+        if (this.elsewhere) { state.view = 'home'; return app.render(); }
+        state.view = 'rgbwallet'; state.f.rgbHub = 'backup'; if (this.cloud?.conflict) this.adviseConflict().catch(() => {}); return app.render();
+      // 2.32.35: RGB moves to this browser: the lease first (the other copy stops within a minute), then the latest backup
+      case 'useHere': return this.run(async () => {
+        const r = await this.leaseTick('take');
+        if (this.elsewhere || !r) throw new Error('MASKED couldn\'t reach the RGB backup server. Try again in a minute.');
+        if (this.cloud?.conflict && !await this.settleNow()) { this.adviseConflict().catch(() => {}); state.view = 'rgbwallet'; state.f.rgbHub = 'backup'; app.toast('RGB is here now. One choice is left: see Backup', 5000); return; }
+        app.toast('RGB is in use here now');
+      });
       case 'homeTab': state.f.rgbHome = arg === 'nft' ? 'nft' : 'tok'; this.homeTab = state.f.rgbHome; return app.render();
       case 'hubTab':
         state.f.rgbHub = ['activity', 'locked', 'backup'].includes(arg) ? arg : 'activity';

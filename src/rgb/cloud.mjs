@@ -68,6 +68,8 @@ export async function cloudKeysFrom(materialHex) {
 }
 
 const putMessage = (id, version, iv, data) => sha256(te.encode(`${DOMAIN}\nPUT\n${id}\n${version}\n${bytesToHex(sha256(concatBytes(iv, data)))}`));
+/** 2.32.35: the active-device lease (one copy of a wallet uses RGB at a time). */
+export const leaseMessage = (id, device, at, mode) => sha256(te.encode(`${DOMAIN}\nLEASE\n${id}\n${device}\n${at}\n${mode}`));
 const deleteMessage = (id, at) => sha256(te.encode(`${DOMAIN}\nDELETE\n${id}\n${at}`));
 const aad = (id, version) => te.encode(`${DOMAIN}|${id}|${version}`);
 
@@ -138,14 +140,49 @@ export class RgbCloud {
   constructor({ fetchFn = (url, init) => globalThis.fetch(url, init), base = CLOUD_URL, timeout = 20000 } = {}) {
     this.fetchFn = fetchFn; this.base = base; this.timeout = timeout;
   }
-  async call(method, id, body) {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), this.timeout);
-    try {
-      const res = await this.fetchFn(this.base + id, { method, signal: ctl.signal, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', credentials: 'omit' });
-      const json = await res.json().catch(() => ({}));
-      return { status: res.status, json };
-    } catch { throw new CloudError('Could not reach the MASKED backup server.'); }
-    finally { clearTimeout(t); }
+  /**
+   * 2.32.35: a big upload gets time for its size (20 s, plus 15 s a MB, at most 5 minutes): over a slow VPN a 10 MB
+   * backup took longer than 20 s, was cut off and reported "not saved", though it often reached the server. A read
+   * that fails to connect, or meets a busy server (502, 503, 504), is tried once more after a short wait.
+   */
+  async call(method, id, body, base = this.base) {
+    const text = body ? JSON.stringify(body) : undefined;
+    const ms = Math.min(300_000, this.timeout + Math.ceil((text?.length || 0) / 1048576) * 15_000);
+    const once = async () => {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+      try {
+        const res = await this.fetchFn(base + id, { method, signal: ctl.signal, headers: text ? { 'content-type': 'application/json' } : {}, body: text, cache: 'no-store', credentials: 'omit' });
+        const json = await res.json().catch(() => ({}));
+        return { status: res.status, json };
+      } catch { return null; }
+      finally { clearTimeout(t); }
+    };
+    let r = await once();
+    // only reads again: an upload that timed out may have arrived (the pending note tells), and a second one would collide
+    if (method === 'GET' && (!r || [502, 503, 504].includes(r.status))) { await new Promise((ok) => setTimeout(ok, this.retryMs ?? 1500)); r = await once(); }
+    if (!r) throw new CloudError('Could not reach the MASKED backup server.');
+    return r;
+  }
+  /** The lease address (next to the backups'). */
+  get leaseBase() { return this.base.replace(/backup\/?$/, 'lease/'); }
+  /** Who uses RGB now: { device, until, since } (device '' when free). */
+  async leaseGet(id) {
+    const { status, json } = await this.call('GET', id, undefined, this.leaseBase);
+    if (status !== 200) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
+    return { device: String(json?.device || ''), until: Number(json?.until) || 0, since: Number(json?.since) || 0 };
+  }
+  /**
+   * Claim (or renew), take (from another device, on purpose) or release the lease. Returns { mine, device, until,
+   * since, took }: mine = false when another device holds it (a claim only). A server without leases: mine, quietly.
+   * @param {{ id: string, signKey: Uint8Array }} keys @param {string} device @param {'claim'|'take'|'release'} mode
+   */
+  async leasePut(keys, device, mode) {
+    const at = Math.max(Date.now(), (this.leaseAt || 0) + 1); this.leaseAt = at;
+    const sig = bytesToHex(schnorr.sign(leaseMessage(keys.id, device, at, mode), keys.signKey));
+    const { status, json } = await this.call('PUT', keys.id, { v: 1, device, at, mode, sig }, this.leaseBase);
+    if (status === 404 || status === 405) return { mine: true, device, until: 0, since: 0, took: '', none: true };
+    if (status !== 200 && status !== 409) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
+    return { mine: status === 200 && (mode === 'release' || json?.device === device), device: String(json?.device || ''), until: Number(json?.until) || 0, since: Number(json?.since) || 0, took: String(json?.took || '') };
   }
   /** @returns {Promise<any|null>} the latest stored backup body, or null if there is none */
   async latest(id) {
@@ -224,4 +261,4 @@ export class RgbCloud {
     if (status !== 200 && status !== 404) throw new CloudError(json?.error || `Backup server error (${status}).`, status);
   }
 }
-export const _msg = { putMessage, deleteMessage };
+export const _msg = { putMessage, deleteMessage, leaseMessage };
