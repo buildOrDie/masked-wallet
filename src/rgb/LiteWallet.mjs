@@ -3027,6 +3027,66 @@ export class LiteWallet {
     if (n) { await this.keepMedia?.(); await this.save(); }
     return n;
   }
+  /**
+   * 2.32.37: Instant purchases whose transfer never reached this wallet. The purchase TX paid and put the tokens on this
+   * wallet's output 2, but the wallet never posted the listing's transfer to its own invoice: the window that bought
+   * was closed first, or this browser's record of the purchase was lost (another copy of the wallet, a cleared or new
+   * browser profile). The invoice still waits, and its output shows "pending witness". For each witness invoice still
+   * waiting, the transaction paying its seal at output 2 is looked up on the chain; the market's sold listing for that
+   * TX (`soldUrl`/<txid>) gives the transfer, completed with the TX and posted to the invoice as on the day of the
+   * purchase. The next refresh checks it from scratch (history, this seal, the token), so the market is trusted with
+   * nothing. A record of the purchase is kept so the wallet takes it in after a restart too.
+   * @param {{ all: () => Record<string, any>, get: (k: string) => any, set: (k: string, v: any) => void }} store
+   * @returns {Promise<Array<{ txid: string, assetId: string }>>} the purchases posted again
+   */
+  async recoverUnpostedPurchases(store, soldUrl, { fetchFn = fetch, minAgeMs = 15 * 60_000 } = {}) {
+    if (!soldUrl || typeof this.lib.WasmWallet?.witnessSealScript !== 'function' || typeof this.lib.WasmWallet?.completePresignedConsignment !== 'function') return [];
+    let list = [];
+    try { list = plain(this.engineTransfers(null)) || []; } catch { return []; }
+    const sec = (v) => Number(v || 0) * (Number(v) < 1e12 ? 1000 : 1);
+    const known = new Set(Object.values(store.all() || {}).filter((e) => e?.role === 'buyer' && e.recipientId && e.posted).map((e) => String(e.recipientId)));
+    const waiting = list.filter((t) => String(t?.kind) === 'ReceiveWitness' && String(t?.status) === 'WaitingCounterparty' && t?.recipientId && t?.invoiceString
+      && !known.has(String(t.recipientId)) && Date.now() - sec(t.createdAt) > minAgeMs);
+    if (!waiting.length) return [];
+    const codec = this.netCodec();
+    const done = [];
+    for (const t of waiting) {
+      try {
+        const invoice = String(t.invoiceString), recipientId = String(t.recipientId);
+        const script = String(this.lib.WasmWallet.witnessSealScript(invoice)).toLowerCase();
+        let address;
+        try { address = codec.encode(btc.OutScript.decode(hex.decode(script))); } catch { continue; }
+        // the purchase: a transaction paying this seal at the Instant seal output
+        const txs = await (await this.esplora(`/address/${address}/txs`)).json();
+        const tx = (Array.isArray(txs) ? txs : []).find((x) => String(x?.vout?.[INSTANT_SEAL_OUTPUT]?.scriptpubkey || '').toLowerCase() === script);
+        if (!tx?.txid) continue;
+        const r = await fetchFn(`${soldUrl}/${encodeURIComponent(tx.txid)}`);
+        if (!r.ok) continue; // not a MASKED market purchase, or the market doesn't keep it: left as it is
+        const sold = await r.json();
+        if (String(sold?.txid || '').toLowerCase() !== String(tx.txid).toLowerCase() || !sold.consignment || !sold.templateTxid) continue;
+        const full = (await (await this.esplora(`/tx/${tx.txid}/hex`)).text()).trim();
+        const completed = this.lib.WasmWallet.completePresignedConsignment(unb64(String(sold.consignment)), String(sold.templateTxid), full);
+        const media = Array.isArray(sold.media) && sold.media.length ? listingMedia({ media: sold.media }) : [];
+        const e = { role: 'buyer', recovered: true, assetId: String(sold.assetId || ''), amount: String(sold.amount || '1'), recipientId, invoice, txid: String(tx.txid), completed: b64(completed), media, posted: false, confirmed: !!tx.status?.confirmed, at: Date.now() };
+        const key = `recovered:${tx.txid}`;
+        store.set(key, e);
+        this.expectPurchases([...this.purchases, recipientId]);
+        try {
+          if (this.engineV1) await this.postOwnV1(e);
+          else await this.wallet.postOwnConsignment(this.transport, recipientId, completed, String(tx.txid), INSTANT_SEAL_OUTPUT);
+        } catch (err) {
+          // posted before (the wallet only lost its record): the invoice has it, and the wallet now takes it in
+          if (!/already used|already paid/i.test(String(err?.message || err))) throw err;
+        }
+        store.set(key, { ...e, posted: true, completed: undefined });
+        done.push({ txid: String(tx.txid), assetId: e.assetId });
+      } catch (err) {
+        console.warn('[MASKED] A purchase that never arrived could not be posted again', t?.recipientId, err);
+      }
+    }
+    if (done.length) await this.save();
+    return done;
+  }
   /** @type {Set<string>} */
   get purchases() { return this._purchases || new Set(); }
   /** The invoices of this wallet's Instant purchases (see postOwnV1). */

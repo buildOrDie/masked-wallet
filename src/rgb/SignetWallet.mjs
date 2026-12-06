@@ -158,6 +158,12 @@ export class SignetWallet {
    * @param {Array<any>} sources @param {(i: number, n: number) => void} [onStep]
    * @returns {Promise<{ added: { assetId: string, name: string }[], waiting: { assetId: string, name: string }[], read: number, failed: number }>}
    */
+  /** 2.32.37: Instant purchases that never arrived, posted again now (Recover missing NFTs). @returns {Promise<Array<{ txid: string, assetId: string }>>} */
+  async recoverPurchases() {
+    if (typeof this.wallet?.recoverUnpostedPurchases !== 'function' || !this.profile?.nftSold) return [];
+    this.unpostedAt = Date.now();
+    return this.mutate((w) => w.recoverUnpostedPurchases(this.instantStore(), this.profile.nftSold, { minAgeMs: 5 * 60_000 }));
+  }
   async recoverNfts(sources, onStep = () => {}) {
     const net = this.profile.id, added = new Map(), waiting = new Map();
     let read = 0, failed = 0;
@@ -245,6 +251,14 @@ export class SignetWallet {
           const n = await wallet.recoverRefusedPurchases(this.instantStore(), this.profile.nftSold);
           if (n) console.info('[MASKED] Refused NFT purchases opened again', n);
         } catch (e) { console.warn('[MASKED] Refused NFT purchases', e); }
+      }
+      // 2.32.37: Instant purchases whose transfer never reached this wallet: posted again (at most every 10 minutes)
+      if (typeof wallet.recoverUnpostedPurchases === 'function' && this.profile?.nftSold && (full || Date.now() - (this.unpostedAt || 0) > 600_000)) {
+        this.unpostedAt = Date.now();
+        try {
+          const got = await wallet.recoverUnpostedPurchases(this.instantStore(), this.profile.nftSold);
+          if (got.length) console.info('[MASKED] Purchases that never arrived, posted again', got.length);
+        } catch (e) { console.warn('[MASKED] Purchases that never arrived', e); }
       }
       // receives waiting for data for over a day: asked about hourly (and on a full refresh), not every time
       const all = full || Date.now() - (this.staleAt || 0) > 3600_000;

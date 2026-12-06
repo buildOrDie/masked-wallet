@@ -1784,6 +1784,10 @@ export class WalletRgb {
       // before loads) is looked through, and NFTs this wallet lost are added back. Nothing is replaced or sent
       case 'recoverNfts': return this.run(async () => {
         if (!this.service?.recoverNfts) throw new Error('Open RGB first.');
+        // 2.32.37: first, market purchases whose transfer never reached this wallet (paid, on its output, not shown)
+        this.recovering = 'Looking for purchases that never arrived…'; app.render();
+        let bought = [];
+        try { bought = await this.service.recoverPurchases?.() || []; } catch (e) { console.warn('[MASKED] purchases that never arrived', e); }
         this.recovering = 'Looking for your backups…'; app.render();
         const sources = [];
         let cloudError = '';
@@ -1823,7 +1827,8 @@ export class WalletRgb {
         this.recovered = { ...r, at: Date.now() };
         if (r.added.length && this.cloudOn) await this.cloudSave().catch(() => false); // the latest backup has them too
         await this.refresh();
-        app.toast(r.added.length ? `Recovered ${r.added.length} NFT${r.added.length > 1 ? 's' : ''}: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}` : `No missing NFTs found in ${r.read} backup${r.read === 1 ? '' : 's'}.`, 6000);
+        if (r.added.length || !bought.length) app.toast(r.added.length ? `Recovered ${r.added.length} NFT${r.added.length > 1 ? 's' : ''}: ${r.added.map((a) => a.name || a.assetId.slice(0, 12)).join(', ')}` : `No missing NFTs found in ${r.read} backup${r.read === 1 ? '' : 's'}.`, 6000);
+        if (bought.length) app.toast(bought.length === 1 ? 'Found 1 purchase that never arrived: it shows after the next refresh (a minute or two)' : `Found ${bought.length} purchases that never arrived: they show after the next refresh (a minute or two)`, 8000);
         if (cloudError && !r.added.length) app.toast(`Couldn't reach your cloud backups (${cloudError}). Check your connection (a VPN may help), then try again.`, 6000);
         } finally { this.recovering = ''; app.render(); }
       });

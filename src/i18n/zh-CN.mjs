@@ -1628,4 +1628,8 @@ export const ZH_CN = {
   "{0} invoices made here are still open": "这里创建的 {0} 个收款请求还没完成",
   "Only this browser can receive what's paid to it. Loading another backup would lose those payments. Keep this browser's RGB.": "只有这个浏览器能收到付给它的东西。载入另一个备份会丢失这些付款。请保留这个浏览器的 RGB。",
   "Only this browser can receive what's paid to them. Loading another backup would lose those payments. Keep this browser's RGB.": "只有这个浏览器能收到付给它们的东西。载入另一个备份会丢失这些付款。请保留这个浏览器的 RGB。",
+  // 2.32.37: purchases that never arrived
+  "Looking for purchases that never arrived…": "正在查找没有到账的购买…",
+  "Found 1 purchase that never arrived: it shows after the next refresh (a minute or two)": "找到 1 笔没有到账的购买：下次刷新后（一两分钟）就会显示",
+  "Found {0} purchases that never arrived: they show after the next refresh (a minute or two)": "找到 {0} 笔没有到账的购买：下次刷新后（一两分钟）就会显示",
 };
