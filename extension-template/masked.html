@@ -522,14 +522,17 @@ html.app main:has(> .unlock-screen) { padding-bottom: calc(14px + env(safe-area-
 .hdr-lock { width: 32px; height: 32px; }
 .hdr-lock svg { width: 16px; height: 16px; }
 /* 2.32.34: the RGB cloud backup light: green saved, orange needs attention, grey off */
-.cloud-chip { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 3px 8px 3px 6px; border-radius: 999px; background: var(--card-2); font-size: 11px; font-weight: 600; color: var(--muted); vertical-align: 1px; }
+.cloud-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 999px; background: var(--card-2); font-size: 11px; font-weight: 600; line-height: 1; color: var(--muted); }
 .cloud-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
 .cloud-chip .cd { position: relative; display: inline-grid; }
 .cloud-chip .cd i { position: absolute; right: -2px; bottom: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--muted, #8d8a94); box-shadow: 0 0 0 2px var(--card-2); }
 .cloud-chip.ok .cd i { background: var(--ok); }
 .cloud-chip.warn { color: var(--warn); }
 .cloud-chip.warn .cd i { background: var(--warn); }
-.list-h:has(.cloud-chip) { flex-wrap: wrap; row-gap: 6px; }
+.list-h:has(.cloud-chip) { flex-wrap: wrap; align-items: center; row-gap: 6px; column-gap: 10px; }
+.list-h:has(.cloud-chip) > b { display: inline-flex; align-items: center; gap: 6px; }
+.list-h:has(.cloud-chip) > b .badge { margin-left: 0; vertical-align: 0; }
+.list-h:has(.cloud-chip) .rgb-h-act { align-items: center; margin-left: auto; }
 .hdr-lock[hidden] { display: none; }
 .token { grid-template-columns: auto 1fr auto; }
 .idx-line { grid-column: 1 / -1; font-size: 11.5px; display: flex; align-items: center; gap: 5px; }
