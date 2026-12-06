@@ -126,6 +126,28 @@ export function tradeHistory(r, a) {
 
 export class RgbHome {
   /** The RGB section of Home (Signet only). */
+  /** 2.32.35: the RGB balance's coins that can each pay for one purchase now (confirmed, big enough, not just spent). */
+  static readyCoins(r, per) {
+    if (!Array.isArray(r.data?.coins)) return null; // balances saved by an older version: not known
+    return r.data.coins.filter((c) => c && c.confirmed && !c.justSpent && Number(c.sats) >= per).length;
+  }
+  /**
+   * 2.32.35: one plain sentence under the RGB balance: what it's ready for and what to tap next.
+   * @returns {{ text: string, more?: string, tone: 'ok'|'warn'|'', next: 'add'|'split'|'' }}
+   */
+  static balanceHint({ settled, pending, ready, could, per }) {
+    const n = (k) => k.toLocaleString('en-US');
+    if (!settled && !pending) return { tone: 'warn', next: 'add', text: 'Empty. To buy NFTs or tokens, tap Add from Bitcoin first.' };
+    if (ready == null) return { tone: '', next: settled + pending ? '' : 'add', text: 'For buying NFTs and tokens. Each purchase pays from a coin of its own.' };
+    if (!ready && pending && settled < per) return { tone: '', next: '', text: 'Bitcoin on its way: ready to buy after the next block (about 10 minutes).' };
+    if (!ready && settled < per) return { tone: 'warn', next: 'add', text: `Too little to buy an NFT: each purchase needs about ${n(per)} sats in one coin. Tap Add from Bitcoin.` };
+    if (!ready && pending) return { tone: '', next: '', text: 'Your last change is waiting for a block. Ready to buy after it (about 10 minutes).' };
+    if (!ready && could >= 2) return { tone: 'warn', next: 'split', text: 'Not ready to buy yet: tap Split for buying (one small transaction, ready after one block).' };
+    if (!ready) return { tone: 'warn', next: 'add', text: `Your RGB balance is in coins too small to buy an NFT (each purchase needs about ${n(per)} sats in one coin). Tap Add from Bitcoin.` };
+    const now = ready === 1 ? 'Ready to buy 1 NFT now.' : `Ready to buy up to ${ready} NFTs at once.`;
+    if (could > ready) return { tone: 'ok', next: 'split', text: now, more: `Each purchase needs a coin of its own: tap Split for buying to buy up to ${could} at once.` };
+    return { tone: 'ok', next: '', text: now };
+  }
   /** 2.32.35: the cloud backup at a glance, in the RGB section: green saved, orange needs a look, grey off. Tap: Backup. */
   static cloudChip(r) {
     const c = r.cloudStatus?.();
@@ -211,10 +233,16 @@ export class RgbHome {
         <div class="row-btns"><button class="btn primary" data-rgb="splitGo" ${r.busy ? 'disabled' : ''}>Split</button><button class="btn ghost" data-rgb="splitClose">Cancel</button></div>
         <p class="muted small">An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).</p>
         <p class="muted small">Network fee: ${r.fee()} sat/vB (your wallet's fee choice on Send, normal unless you changed it).</p>${msg(r)}</div>` : '';
+    // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
+    // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
+    const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
+    const hint = RgbHome.balanceHint({ settled, pending, ready, could, per: PER_BUY });
+    const btn = (key, rgb, icon, label, extra = '') => `<button class="btn ${hint.next === key ? 'primary' : 'ghost'} sm" data-rgb="${rgb}" ${extra}>${icon}<span>${label}</span></button>`;
     const feeRow = `<div class="tok-line rgb-fee">${btcLogo}
-        <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying RGB tokens and network fees</span></span>
+        <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying NFTs, tokens and fees</span></span>
         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>
-      <div class="rgb-bal-act"><button class="btn ghost sm" data-rgb="fund">${I.plus}<span>Add from Bitcoin</span></button><button class="btn ghost sm" data-rgb="${r.withdraw ? 'withdrawClose' : 'withdraw'}" ${settled + pending ? '' : 'disabled'}>${I.send}<span>Move to Bitcoin</span></button>${canSplit ? `<button class="btn ghost sm" data-rgb="${r.split ? 'splitClose' : 'split'}">${I.split}<span>Split for buying</span></button>` : ''}</div>${wd}${sp}`;
+      <div class="rgb-ready ${hint.tone}"><p>${hint.text}</p>${hint.more ? `<p class="muted">${hint.more}</p>` : ''}</div>
+      <div class="rgb-bal-act">${btn('add', 'fund', I.plus, 'Add from Bitcoin')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${wd}${sp}`;
     // one module, like a wallet card: the header, the RGB balance, then Tokens | NFTs
     const cols = r.collections?.() || [];
     const nftCount = cols.reduce((n, c) => n + c.list.length, 0);

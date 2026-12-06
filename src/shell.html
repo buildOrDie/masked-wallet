@@ -689,6 +689,12 @@ a.act, a.act:hover { text-decoration: none; color: inherit; }
 .rgb-fee { cursor: default; }
 .rgb-fee:hover { border-color: var(--line); }
 .rgb-bal-act { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rgb-ready { margin: 2px 14px 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.rgb-ready p { margin: 0; }
+.rgb-ready p + p { margin-top: 2px; }
+.rgb-ready .muted { color: var(--muted); }
+.rgb-ready.ok { color: var(--ok); }
+.rgb-ready.warn { color: var(--warn); }
 .rgb-wd { display: grid; gap: 8px; padding: 12px 14px; }
 .rgb-wd .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .rgb-wd .row-btns .btn { flex: 1 1 auto; }

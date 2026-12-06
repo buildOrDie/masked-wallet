@@ -170,3 +170,19 @@ test('backup server client: a big upload gets time for its size; a failed read i
     assert.ok(waits.includes(20_000 + 6 * 15_000), `upload timeout for 5 MB: ${waits.join(',')}`);
   } finally { globalThis.setTimeout = realSet; }
 });
+
+test('RGB balance line (2.32.35): says what it is ready for and which button helps next', async () => {
+  const { RgbHome } = await import('../src/ui/views/RgbViews.mjs');
+  const h = (o) => RgbHome.balanceHint({ per: 16000, pending: 0, ...o });
+  assert.equal(h({ settled: 0, ready: 0, could: 0 }).next, 'add');
+  assert.match(h({ settled: 0, pending: 30000, ready: 0, could: 0 }).text, /next block/);
+  assert.equal(h({ settled: 9000, ready: 0, could: 0 }).next, 'add');
+  assert.equal(h({ settled: 60000, ready: 0, could: 3 }).next, 'split');
+  assert.equal(h({ settled: 20000, ready: 0, could: 1 }).next, 'add', 'small coins: splitting would not help');
+  const one = h({ settled: 263849, ready: 1, could: 16 });
+  assert.equal(one.next, 'split'); assert.equal(one.text, 'Ready to buy 1 NFT now.'); assert.match(one.more, /up to 16 at once/);
+  assert.deepEqual(h({ settled: 48000, ready: 3, could: 3 }), { tone: 'ok', next: '', text: 'Ready to buy up to 3 NFTs at once.' });
+  assert.equal(h({ settled: 5000, ready: null, could: 0 }).tone, '', 'older saved balances: no claim');
+  assert.equal(RgbHome.readyCoins({ data: { coins: [{ sats: 20000, confirmed: true }, { sats: 20000, confirmed: false }, { sats: 9000, confirmed: true }, { sats: 30000, confirmed: true, justSpent: true }] } }, 16000), 1);
+  assert.equal(RgbHome.readyCoins({ data: {} }, 16000), null);
+});
