@@ -213,7 +213,7 @@ export class RgbHome {
       : '';
     const unit = r.isMain ? 'BTC' : 'tBTC';
     const fund = settled + pending < RGB_LOW_BTC
-      ? `<button class="hint hint-cta" data-rgb="fund"><span class="hint-ic">${I.recv}</span><span><b>Add to your RGB balance</b><span>Buying RGB tokens and their network fees are paid from your RGB balance. Add some from your Bitcoin balance.</span></span><span class="chev">›</span></button>`
+      ? `<button class="hint hint-cta" data-rgb="fundRecv"><span class="hint-ic">${I.recv}</span><span><b>Add to your RGB balance</b><span>Minting NFTs, buying RGB tokens and their network fees are paid from your RGB balance. Add some from an exchange or any wallet to get started.</span></span><span class="chev">›</span></button>`
       : '';
     // the RGB balance: its own bitcoin (buying tokens, network fees). Moved to and from the Bitcoin balance in one tap;
     // its address stays in Settings → RGB, for support
@@ -233,6 +233,14 @@ export class RgbHome {
         <div class="row-btns"><button class="btn primary" data-rgb="splitGo" ${r.busy ? 'disabled' : ''}>Split</button><button class="btn ghost" data-rgb="splitClose">Cancel</button></div>
         <p class="muted small">An NFT on the market needs about 16,000 sats in one coin (price, fee and its output).</p>
         <p class="muted small">Network fee: ${r.fee()} sat/vB (your wallet's fee choice on Send, normal unless you changed it).</p>${msg(r)}</div>` : '';
+    // 2.32.40: receive bitcoin straight into the RGB balance from an exchange or any wallet. One deposit, no Public hop,
+    // ready after one confirmation. The first-time way to fund a mint.
+    const fr = r.fundRecv && r.data?.address ? `<div class="card rgb-wd rgb-fundrecv">
+        <p class="small">Send Bitcoin to this address to fund your RGB balance, where NFT mints and fees are paid from. Send straight from an exchange or any Bitcoin wallet. Ready after one confirmation (about 10 minutes).</p>
+        <div class="qr-wrap">${qrSvg(r.data.address)}</div>
+        <p class="addr mono small">${addrChunks(r.data.address)}</p>
+        <div class="row-btns"><button class="btn primary" data-copy="${esc(r.data.address)}">${I.copy}<span>Copy address</span></button><button class="btn ghost" data-rgb="fundRecvClose">Done</button></div>
+        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p></div>` : '';
     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
@@ -242,7 +250,7 @@ export class RgbHome {
         <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying NFTs, tokens and fees</span></span>
         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>
       <div class="rgb-ready ${hint.tone}"><p>${hint.text}</p>${hint.more ? `<p class="muted">${hint.more}</p>` : ''}</div>
-      <div class="rgb-bal-act">${btn('add', 'fund', I.plus, 'Add from Bitcoin')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${wd}${sp}`;
+      <div class="rgb-bal-act">${btn('add', 'fund', I.plus, 'Add from Bitcoin')}${btn('', r.fundRecv ? 'fundRecvClose' : 'fundRecv', I.recv, 'Deposit')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${fr}${wd}${sp}`;
     // one module, like a wallet card: the header, the RGB balance, then Tokens | NFTs
     const cols = r.collections?.() || [];
     const nftCount = cols.reduce((n, c) => n + c.list.length, 0);

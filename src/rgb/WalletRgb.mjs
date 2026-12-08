@@ -1425,9 +1425,13 @@ export class WalletRgb {
       }
       // a tap: a quick sync (a full rescan only when it's due), then say it's done
       case 'refresh': return this.run(async () => { await this.refresh(); app.toast('RGB balances updated', 2000); });
-      case 'withdraw': this.withdraw = { open: true }; this.split = null; this.message = ''; return app.render();
+      case 'withdraw': this.withdraw = { open: true }; this.split = null; this.fundRecv = null; this.message = ''; return app.render();
+      // 2.32.40: add bitcoin to the RGB balance straight from an exchange or any wallet (no Public hop, one less tx).
+      // Shows the RGB balance's own bitcoin address. This is how a first-time user funds a mint.
+      case 'fundRecv': this.fundRecv = { open: true }; this.withdraw = null; this.split = null; this.message = ''; return app.render();
+      case 'fundRecvClose': this.fundRecv = null; this.message = ''; return app.render();
       // split the RGB balance into several coins, so a batch of NFTs can be bought in one go
-      case 'split': this.split = { open: true }; this.withdraw = null; this.message = ''; return app.render();
+      case 'split': this.split = { open: true }; this.withdraw = null; this.fundRecv = null; this.message = ''; return app.render();
       case 'splitClose': this.split = null; this.message = ''; return app.render();
       case 'splitGo': {
         const el = /** @type {HTMLSelectElement|null} */ (document.getElementById('rgbSplitN'));
