@@ -64,7 +64,7 @@ test('own upload: a save that meets this browser\'s own newer upload saves above
   assert.equal(s.latest, 3); assert.equal(a.cloud.conflict, 0); assert.equal(a.cloudVersion, 3);
   // another browser (its own storage) saves 4: this one sees a real conflict
   const mine = globalThis.localStorage;
-  globalThis.localStorage = mem(); localStorage.setItem('masked.rgb.mainnet.v1.cloud-version', '3');
+  globalThis.localStorage = mem(); globalThis.localStorage.setItem('masked.rgb.mainnet.v1.cloud-version', '3');
   const other = await browserWindow(s.api);
   await other.cloudSaveNow();
   globalThis.localStorage = mine;
@@ -119,5 +119,5 @@ test('the "make this browser the backup" retry notes its upload too (2.32.32 fol
   assert.equal(await w.cloudSaveNow({ replace: true }), true);
   assert.deepEqual(puts, [4, 5], 'refused at 4 (the other copy is at 3 and more may come), saved above at 5');
   assert.equal(w.cloudVersion, 5);
-  assert.equal(localStorage.getItem('masked.rgb.mainnet.v1.cloud-pending'), null, 'cleared once marked');
+  assert.equal(globalThis.localStorage.getItem('masked.rgb.mainnet.v1.cloud-pending'), null, 'cleared once marked');
 });
