@@ -223,7 +223,7 @@ test('Home on Signet: a "Try RGB tokens" card, then RGB tokens in the same rows 
   assert.match(html, /1,234\.5/, 'amount in token units, not base units');
   assert.match(html, /Add to your RGB balance/, 'low RGB balance: one tap to add from the Bitcoin balance');
   assert.match(html, /RGB balance/, 'the RGB balance is on Home, by name');
-  assert.match(html, /data-rgb="fund"[^>]*>.*Add from Bitcoin/s);
+  assert.match(html, /data-rgb="fundRecv"[^>]*>.*Add Bitcoin/s);
   assert.match(html, /data-rgb="withdraw"[^>]*>.*Move to Bitcoin/s);
   assert.doesNotMatch(html, /data-copy="tb1qrgbfunding"/, 'its address is not on Home (Settings → RGB has it)');
   assert.doesNotMatch(html, /Prepare RGB outputs|password/i, 'no manual setup steps');
