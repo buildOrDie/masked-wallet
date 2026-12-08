@@ -31,7 +31,7 @@ html { background: var(--bg); }
 /* scroll with the trackpad, wheel or touch; no scrollbar drawn (like other wallet popups) */
 html { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
-body { width: 360px; min-height: 600px; margin: 0 auto; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--f); -webkit-font-smoothing: antialiased; }
+body { width: 400px; min-height: 600px; margin: 0 auto; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--f); -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus-visible { outline: 2px solid var(--btc); outline-offset: 2px; border-radius: 8px; }
@@ -54,7 +54,7 @@ a { color: inherit; }
 main { padding: 14px 16px 92px; display: grid; gap: 14px; }
 
 /* bottom nav */
-#nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 360px; z-index: 10; display: grid; grid-template-columns: repeat(3, 1fr); padding: 8px 8px 10px; background: rgba(16,16,18,.96); border-top: 1px solid var(--line); backdrop-filter: blur(14px); }
+#nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 400px; z-index: 10; display: grid; grid-template-columns: repeat(3, 1fr); padding: 8px 8px 10px; background: rgba(16,16,18,.96); border-top: 1px solid var(--line); backdrop-filter: blur(14px); }
 #nav button { display: grid; justify-items: center; gap: 3px; padding: 6px 0; color: var(--muted); font-size: 11px; font-weight: 600; border-radius: 12px; }
 #nav button.on { color: var(--btc); }
 #nav button:hover { color: var(--fg); }
@@ -124,6 +124,7 @@ textarea { resize: vertical; }
 .hint b { color: var(--fg); }
 .hint-cta { grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; text-align: left; border: 1px solid rgba(157,140,255,.35); background: linear-gradient(135deg, rgba(157,140,255,.16), rgba(157,140,255,.04)); }
 .hint-cta > span:nth-child(2) { display: grid; }
+.warn-cta { border-color: color-mix(in srgb, var(--warn) 55%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--warn) 16%, transparent), color-mix(in srgb, var(--warn) 4%, transparent)); }
 .hint-ic { color: var(--sh); }
 .hint-ic svg { width: 26px; height: 26px; }
 .chev { color: var(--muted); font-size: 22px; line-height: 1; }
@@ -290,6 +291,9 @@ a.menu-row { color: inherit; text-decoration: none; }
 .badge.v2 { background: var(--btc-soft); color: var(--btc-2); }
 .badge.rgb { background: rgba(63,214,143,.14); color: #3fd68f; }
 .tok-ic.rgb { color: #3fd68f; border-color: #3fd68f; }
+.tok-ic.rgb.own { color: var(--tc); border-color: var(--tc); }
+.tok-ic.rgb.bridged { background: #26a17b; color: #fff; border-color: #26a17b; font-size: 18px; }
+.tok-ic.rgb.bridged.big { font-size: 26px; }
 .card-title { margin: 0; font-weight: 800; font-size: 15px; }
 input.bad { border-color: var(--err); }
 .supply { margin: -2px 0 2px; }
@@ -338,6 +342,7 @@ select#obBday { width: 100%; }
 .nft-tile { display: grid; gap: 6px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: inherit; font: inherit; cursor: pointer; text-align: left; min-width: 0; }
 .nft-tile:hover { border-color: rgba(247,147,26,.4); }
 .nft-img { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; image-rendering: auto; background: #0e0e11; }
+.nft-img.px { image-rendering: pixelated; image-rendering: crisp-edges; image-rendering: pixelated; }
 .nft-img.ph { color: var(--muted); font-weight: 700; font-size: 13px; }
 .nft-img.big { width: 180px; border-radius: 14px; margin: 0 auto; }
 .nft-img.ph.big { font-size: 22px; }
@@ -395,6 +400,44 @@ select#obBday { width: 100%; }
 .chip b { font-size: 13px; letter-spacing: .04em; }
 .chip span { font-size: 11px; color: var(--muted); }
 .chip.on { border-color: var(--btc); background: var(--btc-soft); }
+/* Home → RGB: one module (header, RGB balance, Tokens | NFTs), rows inside one card */
+.rgb-mod { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 4px 0 6px; margin-bottom: 12px; overflow: hidden; }
+.rgb-mod .list-h { padding: 10px 14px 6px; }
+.rgb-mod .tok-line { background: none; border: 0; border-radius: 0; padding: 12px 14px; }
+.rgb-mod .tok-line:hover, .rgb-mod button.tok-line:focus-visible { background: rgba(255,255,255,.04); }
+.rgb-mod .rgb-top { display: grid; gap: 6px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.rgb-mod .rgb-top .rgb-bal-act { padding: 0 14px; }
+.rgb-mod .rgb-bal-act { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.rgb-mod .rgb-bal-act .btn { white-space: nowrap; font-size: 12px; padding: 0 6px; gap: 5px; min-width: 0; overflow: hidden; }
+.rgb-mod .rgb-bal-act .btn svg { width: 14px; height: 14px; flex: none; }
+.rgb-mod .rgb-top .rgb-wd { margin: 0 14px; }
+.rgb-mod .rgb-tabs { margin: 10px 14px 4px; background: var(--card-2); border: 0; }
+.rgb-mod .rgb-tabs .muted { font-weight: 600; }
+.rgb-mod .rgb-sub { padding: 12px 14px 2px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.rgb-mod .rgb-rows > .tok-line + .tok-line { border-top: 1px solid var(--line); }
+.rgb-mod .rgb-empty { display: grid; justify-items: center; gap: 8px; padding: 14px; }
+.rgb-mod .coll-line .coll-pics .nft-img { border-color: var(--card); }
+/* RGB wallet (2.32.8): one place for RGB activity, locked tokens and backups */
+.rgb-h-act { display: inline-flex; gap: 12px; align-items: baseline; }
+.rgb-manage { color: var(--sh); font-weight: 700; }
+.rgbw-sum { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 4px 0 12px; }
+.rgbw-sum > div, .rgbw-stat { display: grid; gap: 2px; align-content: start; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; text-align: left; color: inherit; }
+.rgbw-sum b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.rgbw-sum b small { font-size: 11px; color: var(--muted); font-weight: 600; }
+.rgbw-stat .small:last-child { color: var(--sh); font-weight: 700; }
+.rgbw-sum .rgbw-refresh { grid-column: 1 / -1; padding: 0; background: none; border: 0; display: flex; justify-content: flex-end; }
+.rgbw-tabs { margin-bottom: 10px; }
+.rgbw-chips { margin-bottom: 4px; }
+.rgbw-chips .chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 7px 11px; font-size: 12.5px; font-weight: 700; }
+.rgbw-row { grid-template-columns: 1fr auto; padding: 0; }
+.rgbw-open { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 2px; text-align: left; color: inherit; min-width: 0; }
+.rgbw-open:hover { background: rgba(255,255,255,.03); }
+.rgbw-open .bal-txt { min-width: 0; }
+.rgbw-open .bal-txt > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.rgbw-tk { color: var(--muted); font-weight: 600; font-size: 12px; margin-left: 4px; }
+.h-tx { padding: 8px; color: var(--muted); display: grid; place-items: center; }
+.h-tx svg { width: 14px; height: 14px; }
+html.wide .rgbw-open .bal-txt > span { white-space: normal; }
 .list-h { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 10px 4px; }
 .coin.ext { background: var(--card-2); color: var(--muted); }
 .coin.ext svg { width: 16px; height: 16px; }
@@ -450,7 +493,12 @@ select#obBday { width: 100%; }
 .lk-logo { justify-self: center; width: 72px; height: 72px; }
 .lk-logo img, .lk-logo svg { width: 72px; height: 72px; display: block; object-fit: contain; filter: drop-shadow(0 6px 18px rgba(247,147,26,.25)); }
 .lk .link { justify-self: center; color: var(--muted); }
-.lk.unlock-screen { min-height: calc(600px - 62px); grid-template-rows: 1fr auto auto; grid-template-columns: minmax(0, 1fr); width: 100%; box-sizing: border-box; padding: 0 2px 14px; }
+.lk.unlock-screen { min-height: calc(100vh - 58px - 28px); grid-template-rows: 1fr auto auto; grid-template-columns: minmax(0, 1fr); width: 100%; box-sizing: border-box; padding: 0 2px 14px; }
+/* the unlock screen fits the popup with no scrolling: no bottom menu while locked, so no room kept for it */
+main:has(> .unlock-screen) { padding-bottom: 14px; }
+/* the password box and Unlock set in from the sides, like other wallets' unlock screens */
+.unlock-screen .lock-main > .pw-wrap, .unlock-screen .lock-main > #btnUnlock, .unlock-screen .lock-main > .status { width: calc(100% - 72px); justify-self: center; box-sizing: border-box; }
+html.app main:has(> .unlock-screen) { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
 .lock-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: center; width: 100%; }
 .lock-logo { position: relative; justify-self: center; width: 112px; height: 112px; display: grid; place-items: center; margin-bottom: 4px; }
 .lock-logo::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, rgba(247,147,26,.28), rgba(247,147,26,0) 68%); animation: lockGlow 3.2s ease-in-out infinite; }
@@ -474,6 +522,18 @@ select#obBday { width: 100%; }
 .ok-box input { accent-color: var(--ok); }
 .hdr-lock { width: 32px; height: 32px; }
 .hdr-lock svg { width: 16px; height: 16px; }
+/* 2.32.34: the RGB cloud backup light: green saved, orange needs attention, grey off */
+.cloud-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 999px; background: var(--card-2); font-size: 11px; font-weight: 600; line-height: 1; color: var(--muted); }
+.cloud-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+.cloud-chip .cd { position: relative; display: inline-grid; }
+.cloud-chip .cd i { position: absolute; right: -2px; bottom: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--muted, #8d8a94); box-shadow: 0 0 0 2px var(--card-2); }
+.cloud-chip.ok .cd i { background: var(--ok); }
+.cloud-chip.warn { color: var(--warn); }
+.cloud-chip.warn .cd i { background: var(--warn); }
+.list-h:has(.cloud-chip) { flex-wrap: wrap; align-items: center; row-gap: 6px; column-gap: 10px; }
+.list-h:has(.cloud-chip) > b { display: inline-flex; align-items: center; gap: 6px; }
+.list-h:has(.cloud-chip) > b .badge { margin-left: 0; vertical-align: 0; }
+.list-h:has(.cloud-chip) .rgb-h-act { align-items: center; margin-left: auto; }
 .hdr-lock[hidden] { display: none; }
 .token { grid-template-columns: auto 1fr auto; }
 .idx-line { grid-column: 1 / -1; font-size: 11.5px; display: flex; align-items: center; gap: 5px; }
@@ -493,6 +553,15 @@ html.app .top { padding-top: calc(12px + env(safe-area-inset-top)); }
 html.app #nav { width: 100%; max-width: 640px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
 html.app main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 html.app #toast { bottom: calc(90px + env(safe-area-inset-bottom)); }
+/* a MASKED window, the side panel or a tab (not the toolbar popup): the whole width, like other wallets' windows, with
+   a thin scrollbar so it's clear the page scrolls */
+html.wide body { width: 100%; max-width: 760px; min-height: 100vh; }
+html.wide #nav { width: 100%; max-width: 760px; }
+html.wide main { padding-left: 20px; padding-right: 20px; }
+html.wide { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+html.wide ::-webkit-scrollbar { display: block; width: 8px; }
+html.wide ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 8px; }
+html.wide ::-webkit-scrollbar-track { background: transparent; }
 /* the phone app's Market tab: MASKED's market and Launchpad in a frame, between the top of the screen and the tab bar */
 #nav.four { grid-template-columns: repeat(4, 1fr); }
 .market { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 640px; bottom: 64px; z-index: 9; display: flex; flex-direction: column; background: var(--bg); }
@@ -621,6 +690,12 @@ a.act, a.act:hover { text-decoration: none; color: inherit; }
 .rgb-fee { cursor: default; }
 .rgb-fee:hover { border-color: var(--line); }
 .rgb-bal-act { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rgb-ready { margin: 2px 14px 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.rgb-ready p { margin: 0; }
+.rgb-ready p + p { margin-top: 2px; }
+.rgb-ready .muted { color: var(--muted); }
+.rgb-ready.ok { color: var(--ok); }
+.rgb-ready.warn { color: var(--warn); }
 .rgb-wd { display: grid; gap: 8px; padding: 12px 14px; }
 .rgb-wd .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .rgb-wd .row-btns .btn { flex: 1 1 auto; }
