@@ -1,0 +1,105 @@
+From 5c719bbffedd13a2c3dfcd371c4579af73282f8f Mon Sep 17 00:00:00 2001
+From: MASKED DEV <noreply@maskedwallet.com>
+Date: Tue, 8 Dec 2026 11:56:38 +0000
+Subject: [PATCH] RGB deposit card: steadier layout and Chinese
+
+Title and the one-line explainer are now separate blocks, so they stack
+instead of running together. The copy icon sits in its own column next to
+the address, divided by a hairline, so the whole field reads as tap to copy.
+The move-from-Bitcoin option is two lines: a quiet question and the action
+below it.
+
+Chinese added for the card's new strings (title, explainer, the two
+move-option lines) and the Signet note updated to match. No English left
+to fall back to.
+---
+ src/i18n/zh-CN.mjs        |  9 +++++----
+ src/shell.html            | 22 ++++++++++++----------
+ src/ui/views/RgbViews.mjs |  5 +++--
+ 3 files changed, 20 insertions(+), 16 deletions(-)
+
+diff --git a/src/i18n/zh-CN.mjs b/src/i18n/zh-CN.mjs
+index f2189f9..e31606f 100644
+--- a/src/i18n/zh-CN.mjs
++++ b/src/i18n/zh-CN.mjs
+@@ -1183,15 +1183,16 @@ export const ZH_CN = {
+   "RGB balance": "RGB 余额",
+   "For buying RGB tokens and network fees": "用于购买 RGB 代币和支付网络费",
+   "Add Bitcoin": "添加比特币",
+-  "Already have bitcoin in MASKED? Move it from your Bitcoin balance instead": "已经在 MASKED 里有比特币了？也可以从你的比特币余额转入",
++  "Add Bitcoin to your RGB balance": "为你的 RGB 余额添加比特币",
++  "Send BTC here from an exchange or any wallet to pay for mints and fees. Ready after one confirmation (about 10 minutes).": "从交易所或任意钱包把 BTC 发送到这里，用于支付铸造和手续费。一个确认后（约 10 分钟）即可使用。",
++  "Already have bitcoin in MASKED?": "已经在 MASKED 里有比特币了？",
++  "Move it from your Bitcoin balance": "从你的比特币余额转入",
+   "Move to Bitcoin": "转回比特币余额",
+   "Add to your RGB balance": "向 RGB 余额转入",
+   "Buying RGB tokens and their network fees are paid from your RGB balance. Add some from your Bitcoin balance.": "购买 RGB 代币及其网络费都从 RGB 余额支付。请从比特币余额转入一些。",
+   "Minting NFTs, buying RGB tokens and their network fees are paid from your RGB balance. Add some from an exchange or any wallet to get started.": "铸造 NFT、购买 RGB 代币及其网络费都从 RGB 余额支付。请从交易所或任意钱包转入一些即可开始。",
+-  "Deposit": "存入",
+-  "Send Bitcoin to this address to fund your RGB balance, where NFT mints and fees are paid from. Send straight from an exchange or any Bitcoin wallet. Ready after one confirmation (about 10 minutes).": "向这个地址发送比特币，为你的 RGB 余额充值；NFT 铸造和手续费都从这里支付。可以直接从交易所或任意比特币钱包发送。一个确认后（约 10 分钟）即可使用。",
+   "Send enough for what you want to mint, plus a little for the network fee.": "请发送足够铸造所需的金额，再加上一点网络费。",
+-  "Send enough for what you want to mint, plus a little for the network fee. Signet test coins only, never send real bitcoin here.": "请发送足够铸造所需的金额，再加上一点网络费。仅限 Signet 测试币，切勿向此地址发送真实比特币。",
++  "Send enough for what you want to mint, plus a little for the network fee. Signet test coins only. Never send real bitcoin here.": "请发送足够铸造所需的金额，再加上一点网络费。仅限 Signet 测试币，切勿向此地址发送真实比特币。",
+   "Moves bitcoin from your RGB balance to your Bitcoin balance. Bitcoin holding RGB tokens stays where it is.": "把比特币从 RGB 余额转回比特币余额。存放 RGB 代币的比特币不会移动。",
+   "Amount in sats · {0} free to move": "金额（聪）· 可转出 {0}",
+   "Move": "转出",
+diff --git a/src/shell.html b/src/shell.html
+index 7c1354f..331b90f 100644
+--- a/src/shell.html
++++ b/src/shell.html
+@@ -699,21 +699,23 @@ a.act, a.act:hover { text-decoration: none; color: inherit; }
+ .rgb-wd { display: grid; gap: 8px; padding: 12px 14px; }
+ .rgb-wd .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+ .rgb-wd .row-btns .btn { flex: 1 1 auto; }
+-/* deposit-to-RGB card (2.32.41): clean, QR-free */
+-.rgb-fundrecv { gap: 12px; }
+-.rgb-fundrecv .fr-lead { display: grid; gap: 4px; margin: 0; }
+-.rgb-fundrecv .fr-lead b { font-size: 15px; }
+-.fr-addr { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 13px; background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
++/* deposit-to-RGB card (2.32.42): clean, QR-free */
++.rgb-fundrecv { gap: 11px; }
++.rgb-fundrecv .fr-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--fg); }
++.rgb-fundrecv .fr-sub { margin: 0; line-height: 1.5; }
++.fr-addr { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 11px 11px 13px; background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+ .fr-addr:hover { border-color: var(--sh); }
+ .fr-addr:active { background: var(--card); }
+ .fr-addr .addr { flex: 1; width: auto; margin: 0; padding: 0; background: none; line-height: 1.7; }
+-.fr-copy { flex: none; display: grid; place-items: center; color: var(--sh); }
++.fr-copy { flex: none; align-self: stretch; display: grid; place-items: center; width: 40px; margin: -11px -11px -11px 0; border-left: 1px solid var(--line); color: var(--sh); }
+ .fr-copy svg { width: 20px; height: 20px; }
+-.fr-note { margin: 0; }
++.fr-note { margin: 0; line-height: 1.5; }
+ .fr-done { width: 100%; }
+-.fr-move { width: 100%; padding: 12px 4px 2px; margin-top: 2px; background: none; border: 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; }
+-.fr-move span { color: var(--fg); white-space: nowrap; }
+-.fr-move:hover span { color: var(--sh); }
++.fr-move { display: grid; gap: 1px; width: 100%; padding: 12px 4px 2px; margin-top: 2px; background: none; border: 0; border-top: 1px solid var(--line); text-align: center; cursor: pointer; }
++.fr-move .fr-move-q { color: var(--muted); font-size: 12px; }
++.fr-move .fr-move-a { color: var(--fg); font-size: 13px; font-weight: 600; }
++.fr-move .fr-move-a::after { content: " ›"; color: var(--sh); }
++.fr-move:hover .fr-move-a { color: var(--sh); }
+ .h-cancel { margin: -4px 0 8px auto; display: block; }
+ .lang-row { gap: 10px; }
+ .lang-row .seg small { font-size: 10px; color: var(--btc-2); font-weight: 800; }
+diff --git a/src/ui/views/RgbViews.mjs b/src/ui/views/RgbViews.mjs
+index 97876b3..a95bf70 100644
+--- a/src/ui/views/RgbViews.mjs
++++ b/src/ui/views/RgbViews.mjs
+@@ -236,11 +236,12 @@ export class RgbHome {
+     // 2.32.40: receive bitcoin straight into the RGB balance from an exchange or any wallet. One deposit, no Public hop,
+     // ready after one confirmation. The first-time way to fund a mint.
+     const fr = r.fundRecv && r.data?.address ? `<div class="card rgb-wd rgb-fundrecv">
+-        <p class="fr-lead"><b>Add Bitcoin to your RGB balance</b><span class="muted small">Send BTC to this address from an exchange or any wallet. It pays for your mints and network fees, and is ready after one confirmation (about 10 minutes).</span></p>
++        <p class="fr-title">Add Bitcoin to your RGB balance</p>
++        <p class="muted small fr-sub">Send BTC here from an exchange or any wallet to pay for mints and fees. Ready after one confirmation (about 10 minutes).</p>
+         <button class="fr-addr" data-copy="${esc(r.data.address)}" title="Copy address"><span class="addr mono">${addrChunks(r.data.address)}</span><span class="fr-copy" aria-label="Copy">${I.copy}</span></button>
+         <p class="muted small fr-note">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only. Never send real bitcoin here.'}</p>
+         <button class="btn ghost fr-done" data-rgb="fundRecvClose">Done</button>
+-        <button class="fr-move" data-rgb="fund">Already have bitcoin in MASKED? <span>Move it from your Bitcoin balance ›</span></button></div>` : '';
++        <button class="fr-move" data-rgb="fund"><span class="fr-move-q">Already have bitcoin in MASKED?</span><span class="fr-move-a">Move it from your Bitcoin balance</span></button></div>` : '';
+     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
+     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
+     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
+-- 
+2.43.0
+

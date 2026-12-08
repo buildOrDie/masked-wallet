@@ -1,0 +1,295 @@
+From b9fe0e639fe9e71011bd3f9c94b45b171ddf1e82 Mon Sep 17 00:00:00 2001
+From: MASKED DEV <noreply@maskedwallet.com>
+Date: Tue, 8 Dec 2026 11:25:16 +0000
+Subject: [PATCH] RGB: one Add Bitcoin button on the RGB balance (fewer buttons
+ first-time)
+
+The RGB balance showed four actions (Add from Bitcoin, Deposit, Move to
+Bitcoin, Split), which is a lot for a first-time user. This drops the
+separate Add from Bitcoin button and keeps one Add Bitcoin button that
+opens the deposit card. Inside that card a small link covers the old case:
+'Already have bitcoin in MASKED? Move it from your Bitcoin balance
+instead'. So one way in, both options still there.
+
+Every on-screen 'Add from Bitcoin' (hints, errors, Settings) now reads
+'Add Bitcoin' to match the button. Chinese strings updated to point at the
+same button. Test updated for the single button.
+
+No logic change: the fund (move from Public) and fundRecv (deposit) actions
+are the same as before.
+---
+ src/i18n/zh-CN.mjs           | 31 ++++++++++++++++---------------
+ src/rgb/LiteWallet.mjs       | 14 +++++++-------
+ src/rgb/WalletRgb.mjs        |  4 ++--
+ src/ui/views/ApproveView.mjs |  2 +-
+ src/ui/views/RgbViews.mjs    | 17 +++++++++--------
+ 5 files changed, 35 insertions(+), 33 deletions(-)
+
+diff --git a/src/i18n/zh-CN.mjs b/src/i18n/zh-CN.mjs
+index 30702a5..f2189f9 100644
+--- a/src/i18n/zh-CN.mjs
++++ b/src/i18n/zh-CN.mjs
+@@ -1182,7 +1182,8 @@ export const ZH_CN = {
+   // ---- RGB balance and the phone app (2.29.12–2.29.20) ----
+   "RGB balance": "RGB 余额",
+   "For buying RGB tokens and network fees": "用于购买 RGB 代币和支付网络费",
+-  "Add from Bitcoin": "从比特币余额转入",
++  "Add Bitcoin": "添加比特币",
++  "Already have bitcoin in MASKED? Move it from your Bitcoin balance instead": "已经在 MASKED 里有比特币了？也可以从你的比特币余额转入",
+   "Move to Bitcoin": "转回比特币余额",
+   "Add to your RGB balance": "向 RGB 余额转入",
+   "Buying RGB tokens and their network fees are paid from your RGB balance. Add some from your Bitcoin balance.": "购买 RGB 代币及其网络费都从 RGB 余额支付。请从比特币余额转入一些。",
+@@ -1196,29 +1197,29 @@ export const ZH_CN = {
+   "Move": "转出",
+   "Move everything": "全部转出",
+   "Move everything also empties the small RGB outputs no token uses. RGB makes new ones from its balance the next time it needs them.": "“全部转出”也会清空没有代币使用的小额 RGB 输出。下次需要时，RGB 会用自己的余额重新创建。",
+-  "Its own address, for support. To add to it, use Add from Bitcoin on Home.": "这是它自己的地址，仅供排查问题使用。要转入，请在首页使用“从比特币余额转入”。",
++  "Its own address, for support. To add to it, use Add Bitcoin on Home.": "这是它自己的地址，仅供排查问题使用。要转入，请在首页使用“添加比特币”。",
+   "Copy RGB balance address": "复制 RGB 余额地址",
+   "Enter at least 546 sats.": "请输入至少 546 聪。",
+   "Moving…": "正在转出…",
+   "Your Bitcoin balance is on another network than RGB. Switch the wallet to the same network first.": "你的比特币余额和 RGB 不在同一网络。请先把钱包切换到同一网络。",
+   "Your RGB balance has {0} sats free to move (confirmed, not holding tokens).": "你的 RGB 余额有 {0} 聪可以转出（已确认，且不存放代币）。",
+-  "Your RGB balance is empty: tap Add from Bitcoin under RGB balance on Home, then wait for a block.": "你的 RGB 余额为空：请在首页“RGB 余额”下点击“从比特币余额转入”，然后等待一个区块。",
++  "Your RGB balance is empty: tap Add Bitcoin under RGB balance on Home, then wait for a block.": "你的 RGB 余额为空：请在首页“RGB 余额”下点击“添加比特币”，然后等待一个区块。",
+   "Moved your RGB balance to your Bitcoin balance ({0}…). It shows after one block.": "已把 RGB 余额转回比特币余额（{0}…）。一个区块后显示。",
+   "Moved {0} sats to your Bitcoin balance ({1}…). It shows after one block.": "已把 {0} 聪转回比特币余额（{1}…）。一个区块后显示。",
+   "You have an open RGB invoice. Cancel it or let it be paid first (it holds one of the outputs).": "你有一张未完成的 RGB 收款请求。请先取消它或等它被支付（它占用了一个输出）。",
+   "A token transfer is still waiting for the other wallet. Let it finish or cancel it first.": "有一笔代币转账仍在等待对方钱包。请先让它完成或取消它。",
+   "An Instant listing is moving its tokens. Wait for that transaction's block first.": "有一个即时挂单正在移动它的代币。请先等待那笔交易被打包进区块。",
+-  "Not enough confirmed bitcoin in your RGB balance for the network fee. Tap Add from Bitcoin under RGB balance on Home, wait for a block, then try again. ({0})": "RGB 余额中已确认的比特币不足以支付网络费。请在首页“RGB 余额”下点击“从比特币余额转入”，等待一个区块后再试。({0})",
++  "Not enough confirmed bitcoin in your RGB balance for the network fee. Tap Add Bitcoin under RGB balance on Home, wait for a block, then try again. ({0})": "RGB 余额中已确认的比特币不足以支付网络费。请在首页“RGB 余额”下点击“添加比特币”，等待一个区块后再试。({0})",
+   "<b>Your RGB balance is too low for this.</b> Buying RGB tokens is paid from your RGB balance ({0} there now, confirmed or not). Add {1} from your Bitcoin balance: one transaction, ready after one block (about 10 minutes). Then come back and buy.": "<b>你的 RGB 余额不足以完成这笔购买。</b>购买 RGB 代币从 RGB 余额支付（当前有 {0}，含未确认的）。请从比特币余额转入 {1}：一笔交易，一个区块后（约 10 分钟）可用。然后回来购买。",
+   "Add {0} to RGB balance": "向 RGB 余额转入 {0}",
+   "Added. Ready after one block": "已转入。一个区块后可用",
+   "Added {0} sats to your RGB balance. It's ready after one block (about 10 minutes). Then try again.": "已向 RGB 余额转入 {0} 聪。一个区块后（约 10 分钟）可用，然后再试一次。",
+   "Your RGB balance is too low for this purchase. Add to it below, wait for one block, then try again.": "你的 RGB 余额不足以完成这笔购买。请在下方转入，等待一个区块后再试。",
+   "This signs and broadcasts the swap the buyer already signed. Your tokens go to the buyer and the bitcoin comes to your Bitcoin balance.": "这会签名并广播买家已签名的交换。你的代币转给买家，比特币进入你的比特币余额。",
+-  "Your RGB wallet needs one bitcoin output over {0} sats. Tap Add from Bitcoin under RGB balance on Home.": "你的 RGB 余额需要一个超过 {0} 聪的比特币输出。请在首页“RGB 余额”下点击“从比特币余额转入”。",
+-  "Your RGB wallet needs about {0} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.": "这需要 RGB 余额中约 {0} 聪的比特币。请在首页“RGB 余额”下点击“从比特币余额转入”。",
+-  "Your RGB wallet needs {0} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.": "这需要 RGB 余额中 {0} 聪的比特币。请在首页“RGB 余额”下点击“从比特币余额转入”。",
+-  "Your RGB wallet needs about {0} sats in bitcoin for the network fee. Tap Add from Bitcoin under RGB balance on Home.": "RGB 余额需要约 {0} 聪的比特币来支付网络费。请在首页“RGB 余额”下点击“从比特币余额转入”。",
++  "Your RGB wallet needs one bitcoin output over {0} sats. Tap Add Bitcoin under RGB balance on Home.": "你的 RGB 余额需要一个超过 {0} 聪的比特币输出。请在首页“RGB 余额”下点击“添加比特币”。",
++  "Your RGB wallet needs about {0} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.": "这需要 RGB 余额中约 {0} 聪的比特币。请在首页“RGB 余额”下点击“添加比特币”。",
++  "Your RGB wallet needs {0} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.": "这需要 RGB 余额中 {0} 聪的比特币。请在首页“RGB 余额”下点击“添加比特币”。",
++  "Your RGB wallet needs about {0} sats in bitcoin for the network fee. Tap Add Bitcoin under RGB balance on Home.": "RGB 余额需要约 {0} 聪的比特币来支付网络费。请在首页“RGB 余额”下点击“添加比特币”。",
+   "MASKED added test BTC to RGB from your Public balance, for the network fee. Wait for one block (about 10 minutes), then tap again.": "MASKED 已从公开余额向 RGB 转入测试 BTC，用于网络费。请等待一个区块（约 10 分钟）后再点一次。",
+   "MASKED added test BTC to RGB from your Public balance. Wait for one block (about 10 minutes), then tap again.": "MASKED 已从公开余额向 RGB 转入测试 BTC。请等待一个区块（约 10 分钟）后再点一次。",
+   "Reload": "重新加载",
+@@ -1257,7 +1258,7 @@ export const ZH_CN = {
+   "Each signature is only valid if the transaction pays you that lot's price. Cancelling a lot later takes one transaction.": "每个签名只有在交易付给你该批的价格时才有效。之后取消一批需要一笔交易。",
+   "This MASKED version can't list in lots yet. Update MASKED.": "此版本的 MASKED 还不能分批挂单。请更新 MASKED。",
+   "A listing in lots needs at least 2 lots.": "分批挂单至少需要 2 批。",
+-  "Your RGB balance needs bitcoin for the lots' outputs: {0}. Tap Add from Bitcoin under RGB balance on Home.": "你的 RGB 余额需要比特币来支付批次的输出：{0}。请在首页 RGB 余额下点\"从比特币添加\"。",
++  "Your RGB balance needs bitcoin for the lots' outputs: {0}. Tap Add Bitcoin under RGB balance on Home.": "你的 RGB 余额需要比特币来支付批次的输出：{0}。请在首页 RGB 余额下点\"添加比特币\"。",
+   "MASKED made free RGB outputs for this. List again in about 10 minutes, after one block.": "MASKED 已为此创建了空闲的 RGB 输出。约 10 分钟后（一个区块之后）再挂单。",
+   "Not that much of this token is settled and free in this wallet yet. Wait for incoming transfers to settle, or list less.": "此钱包中已结算且可用的该代币还没有这么多。请等待转入结算，或少挂一些。",
+   "None of this token is settled and free in this wallet yet.": "此钱包中还没有已结算且可用的该代币。",
+@@ -1444,7 +1445,7 @@ export const ZH_CN = {
+   "{0} outputs · {1} {2}": "{0} 个输出 · {1} {2}",
+   "{0} coin · {1} {2}": "{0} 个 UTXO · {1} {2}",
+   "{0} coins · {1} {2}": "{0} 个 UTXO · {1} {2}",
+-  "No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add from Bitcoin on Home.": "RGB 余额中没有比特币。购买和转移代币需要一些：请在首页使用「从比特币添加」。",
++  "No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add Bitcoin on Home.": "RGB 余额中没有比特币。购买和转移代币需要一些：请在首页使用「添加比特币」。",
+   "Each buy or move spends a coin of its own: a few coins let several go one after another without waiting.": "每次购买或转移都要花费一个单独的 UTXO：有几个 UTXO，就能连续进行多次而无需等待。",
+   "{0} spare RGB outputs hold {1} {2}. Keep {3} for receiving tokens and turn the rest, with your bitcoin here, into 4 coins for buys (one transaction, a small network fee; outputs holding tokens never move).": "{0} 个备用 RGB 输出共有 {1} {2}。保留 {3} 个用于接收代币，其余的连同这里的比特币一起变成 4 个用于购买的 UTXO（一笔交易，少量矿工费；有代币的输出绝不会移动）。",
+   "{0} invoices of yours no transaction pays (moves that never went out) are given up first.": "你有 {0} 个没有任何交易支付的收款请求（从未发出的转移），会先被放弃。",
+@@ -1562,8 +1563,8 @@ export const ZH_CN = {
+   "{0} sats is ready.": "{0} sats 可用。",
+   "MASKED would buy the first one and skip the rest, with nothing paid for them.": "MASKED 会买第 1 个，其余的跳过，不会为它们付款。",
+   "MASKED would buy the first {0} and skip the rest, with nothing paid for them.": "MASKED 会买前 {0} 个，其余的跳过，不会为它们付款。",
+-  "To buy all {0}, wait for the pending bitcoin to confirm, or add about {1} sats with Add from Bitcoin under RGB balance and wait one block.": "要全部买下 {0} 个，请等待未确认的比特币确认，或者在 RGB 余额下点「从比特币添加」添加约 {1} sats，等一个区块。",
+-  "To buy all {0}, add about {1} sats with Add from Bitcoin under RGB balance and wait one block.": "要全部买下 {0} 个，请在 RGB 余额下点「从比特币添加」添加约 {1} sats，等一个区块。",
++  "To buy all {0}, wait for the pending bitcoin to confirm, or add about {1} sats with Add Bitcoin under RGB balance and wait one block.": "要全部买下 {0} 个，请等待未确认的比特币确认，或者在 RGB 余额下点「添加比特币」添加约 {1} sats，等一个区块。",
++  "To buy all {0}, add about {1} sats with Add Bitcoin under RGB balance and wait one block.": "要全部买下 {0} 个，请在 RGB 余额下点「添加比特币」添加约 {1} sats，等一个区块。",
+   "Split for buying": "拆分以便购买",
+   "Splits your RGB balance into several coins of about the same size, so you can buy several NFTs in one go. One transaction (a small network fee), ready after one block.": "把你的 RGB 余额拆分成几个差不多大小的币，这样就可以一次购买多个 NFT。只需一笔交易（少量网络费），一个区块后可用。",
+   "Number of coins · {0} sats to split": "币的数量 · 可拆分 {0} sats",
+@@ -1616,12 +1617,12 @@ export const ZH_CN = {
+   "Not saved yet": "尚未保存",
+   "For buying NFTs, tokens and fees": "用于购买 NFT、代币和支付手续费",
+   "For buying NFTs and tokens. Each purchase pays from a coin of its own.": "用于购买 NFT 和代币。每次购买都要用一个单独的币来付款。",
+-  "Empty. To buy NFTs or tokens, tap Add from Bitcoin first.": "余额为空。要购买 NFT 或代币，请先点「从比特币添加」。",
++  "Empty. To buy NFTs or tokens, tap Add Bitcoin first.": "余额为空。要购买 NFT 或代币，请先点「添加比特币」。",
+   "Bitcoin on its way: ready to buy after the next block (about 10 minutes).": "比特币正在到账：下一个区块后（约 10 分钟）就可以购买。",
+-  "Too little to buy an NFT: each purchase needs about {0} sats in one coin. Tap Add from Bitcoin.": "余额不够买一个 NFT：每次购买需要一个约 {0} sats 的币。请点「从比特币添加」。",
++  "Too little to buy an NFT: each purchase needs about {0} sats in one coin. Tap Add Bitcoin.": "余额不够买一个 NFT：每次购买需要一个约 {0} sats 的币。请点「添加比特币」。",
+   "Your last change is waiting for a block. Ready to buy after it (about 10 minutes).": "你上一次的操作正在等待区块确认，确认后（约 10 分钟）就可以购买。",
+   "Not ready to buy yet: tap Split for buying (one small transaction, ready after one block).": "还不能购买：请点「拆分以便购买」（一笔小交易，一个区块后可用）。",
+-  "Your RGB balance is in coins too small to buy an NFT (each purchase needs about {0} sats in one coin). Tap Add from Bitcoin.": "你的 RGB 余额里的币都太小，买不了 NFT（每次购买需要一个约 {0} sats 的币）。请点「从比特币添加」。",
++  "Your RGB balance is in coins too small to buy an NFT (each purchase needs about {0} sats in one coin). Tap Add Bitcoin.": "你的 RGB 余额里的币都太小，买不了 NFT（每次购买需要一个约 {0} sats 的币）。请点「添加比特币」。",
+   "Ready to buy 1 NFT now.": "现在可以购买 1 个 NFT。",
+   "Ready to buy up to {0} NFTs at once.": "现在一次最多可以购买 {0} 个 NFT。",
+   "Each purchase needs a coin of its own: tap Split for buying to buy up to {0} at once.": "每次购买都需要一个单独的币：点「拆分以便购买」，就能一次最多买 {0} 个。",
+diff --git a/src/rgb/LiteWallet.mjs b/src/rgb/LiteWallet.mjs
+index 180c284..928cf82 100644
+--- a/src/rgb/LiteWallet.mjs
++++ b/src/rgb/LiteWallet.mjs
+@@ -924,7 +924,7 @@ export class LiteWallet {
+     const short = feeFor(1) + seal + 546n - tokenSats;
+     const { all, confirmed } = await this.btcCoins();
+     const pay = short > 0n ? payCoinsFor(confirmed, all, short, feeFor(2) - feeFor(1)) : { coins: [] };
+-    if (!pay) throw new Error(`Your RGB wallet needs about ${short.toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.`);
++    if (!pay) throw new Error(`Your RGB wallet needs about ${short.toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.`);
+     const infos = await Promise.all([...froms, ...pay.coins].map((c) => this.outpointInfo(c.outpoint)));
+     const sis = infos.slice(0, froms.length), fis = infos.slice(froms.length);
+     const fee = BigInt(Math.ceil(rate * txVbytes(infos.map((f) => f.script), [OPRET_SCRIPT, sealScript, own])));
+@@ -1242,7 +1242,7 @@ export class LiteWallet {
+     const { all, confirmed } = await this.btcCoins();
+     // the four-step format takes one bitcoin input: a confirmed coin, or change from this wallet's last trade
+     const coin = buyerCoinFor(confirmed, need) || buyerCoinFor(all, need);
+-    if (!coin) throw new Error(`Your RGB wallet needs one bitcoin output over ${need.toLocaleString('en-US')} sats. Tap Add from Bitcoin under RGB balance on Home.`);
++    if (!coin) throw new Error(`Your RGB wallet needs one bitcoin output over ${need.toLocaleString('en-US')} sats. Tap Add Bitcoin under RGB balance on Home.`);
+     // an invoice for exactly this amount; no asset ID (the engine only takes known ones), the token is checked at signing
+     const r = await this.onchainReceive({ assetId: null, amount: Number(o.amount), durationSeconds: 86400, witness: true });
+     const session = {
+@@ -1431,7 +1431,7 @@ export class LiteWallet {
+     if (left < 546n) {
+       try { await this.wallet.failTransfers(this.requireOnline(), r.batchTransferIdx, false, true); } catch { /* it expires */ }
+       store.del(id); this.p2pHoldsFrom(store);
+-      throw new Error(`Your RGB wallet needs about ${(o.price + BigInt(change) + fromBuyer + 546n).toLocaleString('en-US')} sats for this buy. Tap Add from Bitcoin under RGB balance on Home.`);
++      throw new Error(`Your RGB wallet needs about ${(o.price + BigInt(change) + fromBuyer + 546n).toLocaleString('en-US')} sats for this buy. Tap Add Bitcoin under RGB balance on Home.`);
+     }
+     const ins = [{ outpoint: sealOp, sats: Number(seller.sealSatoshis), script: String(seller.sealScriptPubKey) }];
+     for (const c of pick) { const i = await this.outpointInfo(c.outpoint); ins.push({ outpoint: c.outpoint, sats: i.sats, script: i.script }); }
+@@ -1773,7 +1773,7 @@ export class LiteWallet {
+     const need = feeFor(1) + BigInt(INSTANT_SEAL_SATS) + lotsSats + KEEP + 546n;
+     const { all, confirmed } = pay ? { all: [], confirmed: [] } : await this.btcCoins();
+     pay = pay || payCoinsFor(confirmed, all, need > have ? need - have : 1n, perInput);
+-    if (!pay) throw new Error(`Your RGB wallet needs about ${need.toLocaleString('en-US')} sats in bitcoin for the network fee. Tap Add from Bitcoin under RGB balance on Home.`);
++    if (!pay) throw new Error(`Your RGB wallet needs about ${need.toLocaleString('en-US')} sats in bitcoin for the network fee. Tap Add Bitcoin under RGB balance on Home.`);
+     const fis = await Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint)));
+     const infos = [...sis, ...fis];
+     // an NFT moves to an invoice for any amount (a token amount doesn't apply to it)
+@@ -2148,7 +2148,7 @@ export class LiteWallet {
+       if (/insufficient ?allocation|allocation ?slots|NoAvailableUtxos|InsufficientBitcoins/i.test(text)) {
+         onStep('Making new RGB outputs for the lots…');
+         try { await this.createUtxos({ upTo: true, num: 4, size: LiteWallet.UTXO_SATS, feeRate }); } catch (e2) {
+-          throw new Error(`Your RGB balance needs bitcoin for the lots' outputs: ${String(e2?.message || e2).slice(0, 80)}. Tap Add from Bitcoin under RGB balance on Home.`);
++          throw new Error(`Your RGB balance needs bitcoin for the lots' outputs: ${String(e2?.message || e2).slice(0, 80)}. Tap Add Bitcoin under RGB balance on Home.`);
+         }
+         throw new Error('MASKED made free RGB outputs for this. List again in about 10 minutes, after one block.');
+       }
+@@ -2655,7 +2655,7 @@ export class LiteWallet {
+       // what the wallet saw, so a shortfall can be told from a coin it can't see yet
+       const seen = all.filter((c) => !c.is_spent).map((c) => Number(c.txout?.value ?? 0)).sort((a, b) => b - a);
+       const held = this.justSpent().size;
+-      throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home. (It sees ${seen.length ? `${seen.length} coin${seen.length === 1 ? '' : 's'}: ${seen.slice(0, 5).map((v) => v.toLocaleString('en-US')).join(', ')} sats` : 'no coin'}, ${confirmed.length} confirmed${held ? `; ${held} just spent by this wallet` : ''}.)`);
++      throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home. (It sees ${seen.length ? `${seen.length} coin${seen.length === 1 ? '' : 's'}: ${seen.slice(0, 5).map((v) => v.toLocaleString('en-US')).join(', ')} sats` : 'no coin'}, ${confirmed.length} confirmed${held ? `; ${held} just spent by this wallet` : ''}.)`);
+     }
+     // the coins' transactions (block server) while the wallet makes the invoice for the tokens
+     const [bis, r] = await Promise.all([Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint))), this.onchainReceive({ assetId: null, amount: nft ? 0 : Number(o.amount), durationSeconds: 86400, witness: true })]);
+@@ -2779,7 +2779,7 @@ export class LiteWallet {
+       ({ all, confirmed } = await this.btcCoins({ skipSync: true }));
+       pay = payCoinsFor(confirmed, all, base + feeFor([P2TR_SCRIPT]), perInput);
+     }
+-    if (!pay) throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.`);
++    if (!pay) throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.`);
+     const bis = await Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint)));
+     const paid = bis.reduce((t, b) => t + BigInt(b.sats), 0n);
+     let change = paid - base - feeFor(bis.map((b) => b.script));
+diff --git a/src/rgb/WalletRgb.mjs b/src/rgb/WalletRgb.mjs
+index 3d46199..77aa8f0 100644
+--- a/src/rgb/WalletRgb.mjs
++++ b/src/rgb/WalletRgb.mjs
+@@ -66,7 +66,7 @@ export function rgbError(error, profile = profileOf('utexo')) {
+     return `RGB is still setting up. Wait for one block (about 10 minutes), then try again. (${text})`;
+   }
+   if (/insufficient|not enough/i.test(text)) {
+-    if (profile.id === 'mainnet') return `Not enough confirmed bitcoin in your RGB balance for the network fee. Tap Add from Bitcoin under RGB balance on Home, wait for a block, then try again. (${text})`;
++    if (profile.id === 'mainnet') return `Not enough confirmed bitcoin in your RGB balance for the network fee. Tap Add Bitcoin under RGB balance on Home, wait for a block, then try again. (${text})`;
+     return profile.id === 'utexo'
+       ? `Not enough test BTC for this. Get some with /getbtc at the Utexo faucet, then Refresh. (${text})`
+       : `Not enough confirmed test BTC for RGB. Tap Add test BTC on Home, wait for a block, then try again. (${text})`;
+@@ -1293,7 +1293,7 @@ export class WalletRgb {
+       if (!NEEDS_OUTPUTS.test(text)) throw e;
+       if (this.btc().settled < 1500) {
+         if (!this.isMain && await this.autoFund()) throw new Error('MASKED added test BTC to RGB from your Public balance. Wait for one block (about 10 minutes), then tap again.');
+-        throw new Error('Your RGB balance is empty: tap Add from Bitcoin under RGB balance on Home, then wait for a block.');
++        throw new Error('Your RGB balance is empty: tap Add Bitcoin under RGB balance on Home, then wait for a block.');
+       }
+       this.message = 'Setting up RGB…'; this.app.render();
+       await this.service.createUtxos(this.fee());
+diff --git a/src/ui/views/ApproveView.mjs b/src/ui/views/ApproveView.mjs
+index 94550f5..e0b89ed 100644
+--- a/src/ui/views/ApproveView.mjs
++++ b/src/ui/views/ApproveView.mjs
+@@ -217,7 +217,7 @@ export class ApproveView extends View {
+       const short = rd ? `<div class="info warn"><b>${rd.k ? `Your RGB balance is enough for ${rd.k} of these ${rd.n} right now.` : 'Your RGB balance isn\'t enough for these right now.'}</b>
+         <span>${rd.pending ? `${sats(rd.ready)} is ready, and ${sats(rd.pending)} is still waiting for a block (it can pay once it confirms).` : `${sats(rd.ready)} is ready.`}</span>
+         ${rd.k === 1 ? '<span>MASKED would buy the first one and skip the rest, with nothing paid for them.</span>' : rd.k ? `<span>MASKED would buy the first ${rd.k} and skip the rest, with nothing paid for them.</span>` : ''}
+-        <span>${rd.pending ? `To buy all ${rd.n}, wait for the pending bitcoin to confirm, or add about ${sats(rd.missing)} with Add from Bitcoin under RGB balance and wait one block.` : `To buy all ${rd.n}, add about ${sats(rd.missing)} with Add from Bitcoin under RGB balance and wait one block.`}</span></div>` : '';
++        <span>${rd.pending ? `To buy all ${rd.n}, wait for the pending bitcoin to confirm, or add about ${sats(rd.missing)} with Add Bitcoin under RGB balance and wait one block.` : `To buy all ${rd.n}, add about ${sats(rd.missing)} with Add Bitcoin under RGB balance and wait one block.`}</span></div>` : '';
+       const roy = b?.royalty?.sats || 0;
+       return `<p class="hero-bal center">${b ? esc(b.shown) : '…'}</p><div class="kv">${rowKV(selling ? 'Listing' : 'Buying', list)}${roy && selling ? rowKV('Royalty', `${sats(roy)} <span class="muted small">to the collection, out of the prices</span>`) : ''}${b ? rowKV(selling ? 'You get' : 'You pay', `<b>${sats(selling ? b.price - roy : b.price + (b.fee || 0))}</b>${selling ? ' <span class="muted small">if every one sells</span>' : ''}`) : ''}${b && !selling ? rowKV('Network fee', `${sats(b.fee)} <span class="muted small">about, ${b.n} transactions</span>`) : ''}${b && selling ? rowKV('Market', `<span class="mono">${esc(b.market)}</span>`) : ''}${rowKV('Network', esc(this.app.rgb.profile.label))}</div>
+       ${short}
+diff --git a/src/ui/views/RgbViews.mjs b/src/ui/views/RgbViews.mjs
+index 25c3575..83210a7 100644
+--- a/src/ui/views/RgbViews.mjs
++++ b/src/ui/views/RgbViews.mjs
+@@ -137,13 +137,13 @@ export class RgbHome {
+    */
+   static balanceHint({ settled, pending, ready, could, per }) {
+     const n = (k) => k.toLocaleString('en-US');
+-    if (!settled && !pending) return { tone: 'warn', next: 'add', text: 'Empty. To buy NFTs or tokens, tap Add from Bitcoin first.' };
++    if (!settled && !pending) return { tone: 'warn', next: 'add', text: 'Empty. To buy NFTs or tokens, tap Add Bitcoin first.' };
+     if (ready == null) return { tone: '', next: settled + pending ? '' : 'add', text: 'For buying NFTs and tokens. Each purchase pays from a coin of its own.' };
+     if (!ready && pending && settled < per) return { tone: '', next: '', text: 'Bitcoin on its way: ready to buy after the next block (about 10 minutes).' };
+-    if (!ready && settled < per) return { tone: 'warn', next: 'add', text: `Too little to buy an NFT: each purchase needs about ${n(per)} sats in one coin. Tap Add from Bitcoin.` };
++    if (!ready && settled < per) return { tone: 'warn', next: 'add', text: `Too little to buy an NFT: each purchase needs about ${n(per)} sats in one coin. Tap Add Bitcoin.` };
+     if (!ready && pending) return { tone: '', next: '', text: 'Your last change is waiting for a block. Ready to buy after it (about 10 minutes).' };
+     if (!ready && could >= 2) return { tone: 'warn', next: 'split', text: 'Not ready to buy yet: tap Split for buying (one small transaction, ready after one block).' };
+-    if (!ready) return { tone: 'warn', next: 'add', text: `Your RGB balance is in coins too small to buy an NFT (each purchase needs about ${n(per)} sats in one coin). Tap Add from Bitcoin.` };
++    if (!ready) return { tone: 'warn', next: 'add', text: `Your RGB balance is in coins too small to buy an NFT (each purchase needs about ${n(per)} sats in one coin). Tap Add Bitcoin.` };
+     const now = ready === 1 ? 'Ready to buy 1 NFT now.' : `Ready to buy up to ${ready} NFTs at once.`;
+     if (could > ready) return { tone: 'ok', next: 'split', text: now, more: `Each purchase needs a coin of its own: tap Split for buying to buy up to ${could} at once.` };
+     return { tone: 'ok', next: '', text: now };
+@@ -240,7 +240,8 @@ export class RgbHome {
+         <div class="qr-wrap">${qrSvg(r.data.address)}</div>
+         <p class="addr mono small">${addrChunks(r.data.address)}</p>
+         <div class="row-btns"><button class="btn primary" data-copy="${esc(r.data.address)}">${I.copy}<span>Copy address</span></button><button class="btn ghost" data-rgb="fundRecvClose">Done</button></div>
+-        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p></div>` : '';
++        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p>
++        <button class="link-row" data-rgb="fund"><span class="hint-ic">${I.plus}</span><span>Already have bitcoin in MASKED? Move it from your Bitcoin balance instead</span><span class="chev">›</span></button></div>` : '';
+     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
+     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
+     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
+@@ -250,7 +251,7 @@ export class RgbHome {
+         <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying NFTs, tokens and fees</span></span>
+         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>
+       <div class="rgb-ready ${hint.tone}"><p>${hint.text}</p>${hint.more ? `<p class="muted">${hint.more}</p>` : ''}</div>
+-      <div class="rgb-bal-act">${btn('add', 'fund', I.plus, 'Add from Bitcoin')}${btn('', r.fundRecv ? 'fundRecvClose' : 'fundRecv', I.recv, 'Deposit')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${fr}${wd}${sp}`;
++      <div class="rgb-bal-act">${btn('add', r.fundRecv ? 'fundRecvClose' : 'fundRecv', I.plus, 'Add Bitcoin')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${fr}${wd}${sp}`;
+     // one module, like a wallet card: the header, the RGB balance, then Tokens | NFTs
+     const cols = r.collections?.() || [];
+     const nftCount = cols.reduce((n, c) => n + c.list.length, 0);
+@@ -647,7 +648,7 @@ export class RgbSettings {
+         ${r.ready ? `
+         <button class="link-row" data-rgb="hub"><span><b>RGB wallet</b><span class="muted small"> · activity, locked tokens, outputs, backup</span></span><span class="chev">›</span></button>
+         ${rowKV('RGB balance', `${fmtBtc(settled)} ${r.isMain ? 'BTC' : 'tBTC'}${pending ? ` <span class="muted">+${fmtBtc(pending)} pending</span>` : ''}`)}
+-        <p class="muted small">Its own address, for support. To add to it, use Add from Bitcoin on Home.</p>
++        <p class="muted small">Its own address, for support. To add to it, use Add Bitcoin on Home.</p>
+         <p class="addr mono small">${addrChunks(r.data?.address || '')}</p>
+         <button class="btn ghost sm" data-copy="${esc(r.data?.address || '')}">${I.copy}<span>Copy RGB balance address</span></button>
+         <p class="muted small">${esc(r.profile.funding)}</p>
+@@ -699,7 +700,7 @@ export class RgbSettings {
+     const coins = rep.coins || [];
+     const spares = (rep.rgb || []).filter((o) => o.state === 'empty'), spareN = spares.length, spareSats = spares.reduce((x, o) => x + o.sats, 0);
+     const coinSats = coins.reduce((x, c) => x + c.sats, 0);
+-    const coinList = coins.length ? `<ul class="rgo-list">${coins.map((c) => `<li><span><b>${c.sats.toLocaleString('en-US')}</b> sats${c.confirmed ? '' : ' <small class="muted">(unconfirmed)</small>'}${c.justSpent ? ' <small class="warn">just spent</small>' : ''}</span><span class="rgo-op">${link(c.outpoint)}</span></li>`).join('')}</ul>` : '<p class="muted small">No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add from Bitcoin on Home.</p>';
++    const coinList = coins.length ? `<ul class="rgo-list">${coins.map((c) => `<li><span><b>${c.sats.toLocaleString('en-US')}</b> sats${c.confirmed ? '' : ' <small class="muted">(unconfirmed)</small>'}${c.justSpent ? ' <small class="warn">just spent</small>' : ''}</span><span class="rgo-op">${link(c.outpoint)}</span></li>`).join('')}</ul>` : '<p class="muted small">No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add Bitcoin on Home.</p>';
+     return `<div class="cloud-box rgo">
+       <div class="cloud-h"><b>What's in this RGB wallet</b><span><button class="btn ghost sm" data-rgb="outputs" ${r.busy ? 'disabled' : ''}>Refresh</button> <button class="btn ghost sm" data-rgb="outputsClose">Close</button></span></div>
+       ${tokens ? `<div class="rgo-sec"><h4>Tokens</h4>${tokens}</div>` : ''}
+@@ -993,7 +994,7 @@ export class RgbWalletView extends View {
+     </section>
+     <section class="card">
+       <div class="list-h"><b>RGB balance address</b></div>
+-      <p class="muted small">Its own address, for support. To add to it, use Add from Bitcoin on Home.</p>
++      <p class="muted small">Its own address, for support. To add to it, use Add Bitcoin on Home.</p>
+       <p class="addr mono small">${addrChunks(r.data?.address || '')}</p>
+       <button class="btn ghost sm" data-copy="${esc(r.data?.address || '')}">${I.copy}<span>Copy</span></button>
+     </section>`;
+-- 
+2.43.0
+

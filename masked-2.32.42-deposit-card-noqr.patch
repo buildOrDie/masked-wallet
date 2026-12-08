@@ -1,0 +1,67 @@
+From b16383c6aedcdb7554b2594cc67269dfc1deaa39 Mon Sep 17 00:00:00 2001
+From: MASKED DEV <noreply@maskedwallet.com>
+Date: Tue, 8 Dec 2026 11:46:21 +0000
+Subject: [PATCH] RGB deposit card: drop the QR, cleaner layout
+
+The deposit card had a large QR on top, which most people funding from an
+exchange or another wallet paste the address into rather than scan. Removed
+it. The address is now a single tap-to-copy field with a copy icon, the way
+the account address works elsewhere. The move-from-Bitcoin option is a quiet
+link under a divider instead of a boxed row, so one action stands out: copy
+the address and send.
+---
+ src/shell.html            | 15 +++++++++++++++
+ src/ui/views/RgbViews.mjs | 11 +++++------
+ 2 files changed, 20 insertions(+), 6 deletions(-)
+
+diff --git a/src/shell.html b/src/shell.html
+index 1660451..7c1354f 100644
+--- a/src/shell.html
++++ b/src/shell.html
+@@ -699,6 +699,21 @@ a.act, a.act:hover { text-decoration: none; color: inherit; }
+ .rgb-wd { display: grid; gap: 8px; padding: 12px 14px; }
+ .rgb-wd .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+ .rgb-wd .row-btns .btn { flex: 1 1 auto; }
++/* deposit-to-RGB card (2.32.41): clean, QR-free */
++.rgb-fundrecv { gap: 12px; }
++.rgb-fundrecv .fr-lead { display: grid; gap: 4px; margin: 0; }
++.rgb-fundrecv .fr-lead b { font-size: 15px; }
++.fr-addr { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 13px; background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
++.fr-addr:hover { border-color: var(--sh); }
++.fr-addr:active { background: var(--card); }
++.fr-addr .addr { flex: 1; width: auto; margin: 0; padding: 0; background: none; line-height: 1.7; }
++.fr-copy { flex: none; display: grid; place-items: center; color: var(--sh); }
++.fr-copy svg { width: 20px; height: 20px; }
++.fr-note { margin: 0; }
++.fr-done { width: 100%; }
++.fr-move { width: 100%; padding: 12px 4px 2px; margin-top: 2px; background: none; border: 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; }
++.fr-move span { color: var(--fg); white-space: nowrap; }
++.fr-move:hover span { color: var(--sh); }
+ .h-cancel { margin: -4px 0 8px auto; display: block; }
+ .lang-row { gap: 10px; }
+ .lang-row .seg small { font-size: 10px; color: var(--btc-2); font-weight: 800; }
+diff --git a/src/ui/views/RgbViews.mjs b/src/ui/views/RgbViews.mjs
+index 83210a7..97876b3 100644
+--- a/src/ui/views/RgbViews.mjs
++++ b/src/ui/views/RgbViews.mjs
+@@ -236,12 +236,11 @@ export class RgbHome {
+     // 2.32.40: receive bitcoin straight into the RGB balance from an exchange or any wallet. One deposit, no Public hop,
+     // ready after one confirmation. The first-time way to fund a mint.
+     const fr = r.fundRecv && r.data?.address ? `<div class="card rgb-wd rgb-fundrecv">
+-        <p class="small">Send Bitcoin to this address to fund your RGB balance, where NFT mints and fees are paid from. Send straight from an exchange or any Bitcoin wallet. Ready after one confirmation (about 10 minutes).</p>
+-        <div class="qr-wrap">${qrSvg(r.data.address)}</div>
+-        <p class="addr mono small">${addrChunks(r.data.address)}</p>
+-        <div class="row-btns"><button class="btn primary" data-copy="${esc(r.data.address)}">${I.copy}<span>Copy address</span></button><button class="btn ghost" data-rgb="fundRecvClose">Done</button></div>
+-        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p>
+-        <button class="link-row" data-rgb="fund"><span class="hint-ic">${I.plus}</span><span>Already have bitcoin in MASKED? Move it from your Bitcoin balance instead</span><span class="chev">›</span></button></div>` : '';
++        <p class="fr-lead"><b>Add Bitcoin to your RGB balance</b><span class="muted small">Send BTC to this address from an exchange or any wallet. It pays for your mints and network fees, and is ready after one confirmation (about 10 minutes).</span></p>
++        <button class="fr-addr" data-copy="${esc(r.data.address)}" title="Copy address"><span class="addr mono">${addrChunks(r.data.address)}</span><span class="fr-copy" aria-label="Copy">${I.copy}</span></button>
++        <p class="muted small fr-note">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only. Never send real bitcoin here.'}</p>
++        <button class="btn ghost fr-done" data-rgb="fundRecvClose">Done</button>
++        <button class="fr-move" data-rgb="fund">Already have bitcoin in MASKED? <span>Move it from your Bitcoin balance ›</span></button></div>` : '';
+     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
+     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
+     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
+-- 
+2.43.0
+
