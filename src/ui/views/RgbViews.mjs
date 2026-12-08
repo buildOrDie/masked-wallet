@@ -236,12 +236,11 @@ export class RgbHome {
     // 2.32.40: receive bitcoin straight into the RGB balance from an exchange or any wallet. One deposit, no Public hop,
     // ready after one confirmation. The first-time way to fund a mint.
     const fr = r.fundRecv && r.data?.address ? `<div class="card rgb-wd rgb-fundrecv">
-        <p class="small">Send Bitcoin to this address to fund your RGB balance, where NFT mints and fees are paid from. Send straight from an exchange or any Bitcoin wallet. Ready after one confirmation (about 10 minutes).</p>
-        <div class="qr-wrap">${qrSvg(r.data.address)}</div>
-        <p class="addr mono small">${addrChunks(r.data.address)}</p>
-        <div class="row-btns"><button class="btn primary" data-copy="${esc(r.data.address)}">${I.copy}<span>Copy address</span></button><button class="btn ghost" data-rgb="fundRecvClose">Done</button></div>
-        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p>
-        <button class="link-row" data-rgb="fund"><span class="hint-ic">${I.plus}</span><span>Already have bitcoin in MASKED? Move it from your Bitcoin balance instead</span><span class="chev">›</span></button></div>` : '';
+        <p class="fr-lead"><b>Add Bitcoin to your RGB balance</b><span class="muted small">Send BTC to this address from an exchange or any wallet. It pays for your mints and network fees, and is ready after one confirmation (about 10 minutes).</span></p>
+        <button class="fr-addr" data-copy="${esc(r.data.address)}" title="Copy address"><span class="addr mono">${addrChunks(r.data.address)}</span><span class="fr-copy" aria-label="Copy">${I.copy}</span></button>
+        <p class="muted small fr-note">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only. Never send real bitcoin here.'}</p>
+        <button class="btn ghost fr-done" data-rgb="fundRecvClose">Done</button>
+        <button class="fr-move" data-rgb="fund">Already have bitcoin in MASKED? <span>Move it from your Bitcoin balance ›</span></button></div>` : '';
     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
