@@ -137,13 +137,13 @@ export class RgbHome {
    */
   static balanceHint({ settled, pending, ready, could, per }) {
     const n = (k) => k.toLocaleString('en-US');
-    if (!settled && !pending) return { tone: 'warn', next: 'add', text: 'Empty. To buy NFTs or tokens, tap Add from Bitcoin first.' };
+    if (!settled && !pending) return { tone: 'warn', next: 'add', text: 'Empty. To buy NFTs or tokens, tap Add Bitcoin first.' };
     if (ready == null) return { tone: '', next: settled + pending ? '' : 'add', text: 'For buying NFTs and tokens. Each purchase pays from a coin of its own.' };
     if (!ready && pending && settled < per) return { tone: '', next: '', text: 'Bitcoin on its way: ready to buy after the next block (about 10 minutes).' };
-    if (!ready && settled < per) return { tone: 'warn', next: 'add', text: `Too little to buy an NFT: each purchase needs about ${n(per)} sats in one coin. Tap Add from Bitcoin.` };
+    if (!ready && settled < per) return { tone: 'warn', next: 'add', text: `Too little to buy an NFT: each purchase needs about ${n(per)} sats in one coin. Tap Add Bitcoin.` };
     if (!ready && pending) return { tone: '', next: '', text: 'Your last change is waiting for a block. Ready to buy after it (about 10 minutes).' };
     if (!ready && could >= 2) return { tone: 'warn', next: 'split', text: 'Not ready to buy yet: tap Split for buying (one small transaction, ready after one block).' };
-    if (!ready) return { tone: 'warn', next: 'add', text: `Your RGB balance is in coins too small to buy an NFT (each purchase needs about ${n(per)} sats in one coin). Tap Add from Bitcoin.` };
+    if (!ready) return { tone: 'warn', next: 'add', text: `Your RGB balance is in coins too small to buy an NFT (each purchase needs about ${n(per)} sats in one coin). Tap Add Bitcoin.` };
     const now = ready === 1 ? 'Ready to buy 1 NFT now.' : `Ready to buy up to ${ready} NFTs at once.`;
     if (could > ready) return { tone: 'ok', next: 'split', text: now, more: `Each purchase needs a coin of its own: tap Split for buying to buy up to ${could} at once.` };
     return { tone: 'ok', next: '', text: now };
@@ -240,7 +240,8 @@ export class RgbHome {
         <div class="qr-wrap">${qrSvg(r.data.address)}</div>
         <p class="addr mono small">${addrChunks(r.data.address)}</p>
         <div class="row-btns"><button class="btn primary" data-copy="${esc(r.data.address)}">${I.copy}<span>Copy address</span></button><button class="btn ghost" data-rgb="fundRecvClose">Done</button></div>
-        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p></div>` : '';
+        <p class="muted small">Send enough for what you want to mint, plus a little for the network fee.${r.isMain ? '' : ' Signet test coins only, never send real bitcoin here.'}</p>
+        <button class="link-row" data-rgb="fund"><span class="hint-ic">${I.plus}</span><span>Already have bitcoin in MASKED? Move it from your Bitcoin balance instead</span><span class="chev">›</span></button></div>` : '';
     // 2.32.35: what the RGB balance is ready for, in one line, and the one button that helps next (highlighted). Each
     // purchase pays from a coin of its own: 3 coins of 20,000 sats buy 3 NFTs at once, one coin of 60,000 buys one.
     const ready = RgbHome.readyCoins(r, PER_BUY), could = Math.floor(free.settled / PER_BUY);
@@ -250,7 +251,7 @@ export class RgbHome {
         <span class="bal-txt"><b class="tk">RGB balance</b><span>For buying NFTs, tokens and fees</span></span>
         <span class="bal-amt"><b>${fmtBtc(settled)}</b><span>${pending ? `<span class="pend-t" title="Waiting for a block">+${fmtBtc(pending)} pending</span>` : unit}</span></span></div>
       <div class="rgb-ready ${hint.tone}"><p>${hint.text}</p>${hint.more ? `<p class="muted">${hint.more}</p>` : ''}</div>
-      <div class="rgb-bal-act">${btn('add', 'fund', I.plus, 'Add from Bitcoin')}${btn('', r.fundRecv ? 'fundRecvClose' : 'fundRecv', I.recv, 'Deposit')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${fr}${wd}${sp}`;
+      <div class="rgb-bal-act">${btn('add', r.fundRecv ? 'fundRecvClose' : 'fundRecv', I.plus, 'Add Bitcoin')}${btn('', r.withdraw ? 'withdrawClose' : 'withdraw', I.send, 'Move to Bitcoin', settled + pending ? '' : 'disabled')}${canSplit && could > (ready ?? 0) ? btn('split', r.split ? 'splitClose' : 'split', I.split, 'Split for buying') : ''}</div>${fr}${wd}${sp}`;
     // one module, like a wallet card: the header, the RGB balance, then Tokens | NFTs
     const cols = r.collections?.() || [];
     const nftCount = cols.reduce((n, c) => n + c.list.length, 0);
@@ -647,7 +648,7 @@ export class RgbSettings {
         ${r.ready ? `
         <button class="link-row" data-rgb="hub"><span><b>RGB wallet</b><span class="muted small"> · activity, locked tokens, outputs, backup</span></span><span class="chev">›</span></button>
         ${rowKV('RGB balance', `${fmtBtc(settled)} ${r.isMain ? 'BTC' : 'tBTC'}${pending ? ` <span class="muted">+${fmtBtc(pending)} pending</span>` : ''}`)}
-        <p class="muted small">Its own address, for support. To add to it, use Add from Bitcoin on Home.</p>
+        <p class="muted small">Its own address, for support. To add to it, use Add Bitcoin on Home.</p>
         <p class="addr mono small">${addrChunks(r.data?.address || '')}</p>
         <button class="btn ghost sm" data-copy="${esc(r.data?.address || '')}">${I.copy}<span>Copy RGB balance address</span></button>
         <p class="muted small">${esc(r.profile.funding)}</p>
@@ -699,7 +700,7 @@ export class RgbSettings {
     const coins = rep.coins || [];
     const spares = (rep.rgb || []).filter((o) => o.state === 'empty'), spareN = spares.length, spareSats = spares.reduce((x, o) => x + o.sats, 0);
     const coinSats = coins.reduce((x, c) => x + c.sats, 0);
-    const coinList = coins.length ? `<ul class="rgo-list">${coins.map((c) => `<li><span><b>${c.sats.toLocaleString('en-US')}</b> sats${c.confirmed ? '' : ' <small class="muted">(unconfirmed)</small>'}${c.justSpent ? ' <small class="warn">just spent</small>' : ''}</span><span class="rgo-op">${link(c.outpoint)}</span></li>`).join('')}</ul>` : '<p class="muted small">No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add from Bitcoin on Home.</p>';
+    const coinList = coins.length ? `<ul class="rgo-list">${coins.map((c) => `<li><span><b>${c.sats.toLocaleString('en-US')}</b> sats${c.confirmed ? '' : ' <small class="muted">(unconfirmed)</small>'}${c.justSpent ? ' <small class="warn">just spent</small>' : ''}</span><span class="rgo-op">${link(c.outpoint)}</span></li>`).join('')}</ul>` : '<p class="muted small">No bitcoin on the RGB balance. Buying and moving tokens needs some: use Add Bitcoin on Home.</p>';
     return `<div class="cloud-box rgo">
       <div class="cloud-h"><b>What's in this RGB wallet</b><span><button class="btn ghost sm" data-rgb="outputs" ${r.busy ? 'disabled' : ''}>Refresh</button> <button class="btn ghost sm" data-rgb="outputsClose">Close</button></span></div>
       ${tokens ? `<div class="rgo-sec"><h4>Tokens</h4>${tokens}</div>` : ''}
@@ -993,7 +994,7 @@ export class RgbWalletView extends View {
     </section>
     <section class="card">
       <div class="list-h"><b>RGB balance address</b></div>
-      <p class="muted small">Its own address, for support. To add to it, use Add from Bitcoin on Home.</p>
+      <p class="muted small">Its own address, for support. To add to it, use Add Bitcoin on Home.</p>
       <p class="addr mono small">${addrChunks(r.data?.address || '')}</p>
       <button class="btn ghost sm" data-copy="${esc(r.data?.address || '')}">${I.copy}<span>Copy</span></button>
     </section>`;

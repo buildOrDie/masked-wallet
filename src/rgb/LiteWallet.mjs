@@ -924,7 +924,7 @@ export class LiteWallet {
     const short = feeFor(1) + seal + 546n - tokenSats;
     const { all, confirmed } = await this.btcCoins();
     const pay = short > 0n ? payCoinsFor(confirmed, all, short, feeFor(2) - feeFor(1)) : { coins: [] };
-    if (!pay) throw new Error(`Your RGB wallet needs about ${short.toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.`);
+    if (!pay) throw new Error(`Your RGB wallet needs about ${short.toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.`);
     const infos = await Promise.all([...froms, ...pay.coins].map((c) => this.outpointInfo(c.outpoint)));
     const sis = infos.slice(0, froms.length), fis = infos.slice(froms.length);
     const fee = BigInt(Math.ceil(rate * txVbytes(infos.map((f) => f.script), [OPRET_SCRIPT, sealScript, own])));
@@ -1242,7 +1242,7 @@ export class LiteWallet {
     const { all, confirmed } = await this.btcCoins();
     // the four-step format takes one bitcoin input: a confirmed coin, or change from this wallet's last trade
     const coin = buyerCoinFor(confirmed, need) || buyerCoinFor(all, need);
-    if (!coin) throw new Error(`Your RGB wallet needs one bitcoin output over ${need.toLocaleString('en-US')} sats. Tap Add from Bitcoin under RGB balance on Home.`);
+    if (!coin) throw new Error(`Your RGB wallet needs one bitcoin output over ${need.toLocaleString('en-US')} sats. Tap Add Bitcoin under RGB balance on Home.`);
     // an invoice for exactly this amount; no asset ID (the engine only takes known ones), the token is checked at signing
     const r = await this.onchainReceive({ assetId: null, amount: Number(o.amount), durationSeconds: 86400, witness: true });
     const session = {
@@ -1431,7 +1431,7 @@ export class LiteWallet {
     if (left < 546n) {
       try { await this.wallet.failTransfers(this.requireOnline(), r.batchTransferIdx, false, true); } catch { /* it expires */ }
       store.del(id); this.p2pHoldsFrom(store);
-      throw new Error(`Your RGB wallet needs about ${(o.price + BigInt(change) + fromBuyer + 546n).toLocaleString('en-US')} sats for this buy. Tap Add from Bitcoin under RGB balance on Home.`);
+      throw new Error(`Your RGB wallet needs about ${(o.price + BigInt(change) + fromBuyer + 546n).toLocaleString('en-US')} sats for this buy. Tap Add Bitcoin under RGB balance on Home.`);
     }
     const ins = [{ outpoint: sealOp, sats: Number(seller.sealSatoshis), script: String(seller.sealScriptPubKey) }];
     for (const c of pick) { const i = await this.outpointInfo(c.outpoint); ins.push({ outpoint: c.outpoint, sats: i.sats, script: i.script }); }
@@ -1773,7 +1773,7 @@ export class LiteWallet {
     const need = feeFor(1) + BigInt(INSTANT_SEAL_SATS) + lotsSats + KEEP + 546n;
     const { all, confirmed } = pay ? { all: [], confirmed: [] } : await this.btcCoins();
     pay = pay || payCoinsFor(confirmed, all, need > have ? need - have : 1n, perInput);
-    if (!pay) throw new Error(`Your RGB wallet needs about ${need.toLocaleString('en-US')} sats in bitcoin for the network fee. Tap Add from Bitcoin under RGB balance on Home.`);
+    if (!pay) throw new Error(`Your RGB wallet needs about ${need.toLocaleString('en-US')} sats in bitcoin for the network fee. Tap Add Bitcoin under RGB balance on Home.`);
     const fis = await Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint)));
     const infos = [...sis, ...fis];
     // an NFT moves to an invoice for any amount (a token amount doesn't apply to it)
@@ -2148,7 +2148,7 @@ export class LiteWallet {
       if (/insufficient ?allocation|allocation ?slots|NoAvailableUtxos|InsufficientBitcoins/i.test(text)) {
         onStep('Making new RGB outputs for the lots…');
         try { await this.createUtxos({ upTo: true, num: 4, size: LiteWallet.UTXO_SATS, feeRate }); } catch (e2) {
-          throw new Error(`Your RGB balance needs bitcoin for the lots' outputs: ${String(e2?.message || e2).slice(0, 80)}. Tap Add from Bitcoin under RGB balance on Home.`);
+          throw new Error(`Your RGB balance needs bitcoin for the lots' outputs: ${String(e2?.message || e2).slice(0, 80)}. Tap Add Bitcoin under RGB balance on Home.`);
         }
         throw new Error('MASKED made free RGB outputs for this. List again in about 10 minutes, after one block.');
       }
@@ -2655,7 +2655,7 @@ export class LiteWallet {
       // what the wallet saw, so a shortfall can be told from a coin it can't see yet
       const seen = all.filter((c) => !c.is_spent).map((c) => Number(c.txout?.value ?? 0)).sort((a, b) => b - a);
       const held = this.justSpent().size;
-      throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home. (It sees ${seen.length ? `${seen.length} coin${seen.length === 1 ? '' : 's'}: ${seen.slice(0, 5).map((v) => v.toLocaleString('en-US')).join(', ')} sats` : 'no coin'}, ${confirmed.length} confirmed${held ? `; ${held} just spent by this wallet` : ''}.)`);
+      throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home. (It sees ${seen.length ? `${seen.length} coin${seen.length === 1 ? '' : 's'}: ${seen.slice(0, 5).map((v) => v.toLocaleString('en-US')).join(', ')} sats` : 'no coin'}, ${confirmed.length} confirmed${held ? `; ${held} just spent by this wallet` : ''}.)`);
     }
     // the coins' transactions (block server) while the wallet makes the invoice for the tokens
     const [bis, r] = await Promise.all([Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint))), this.onchainReceive({ assetId: null, amount: nft ? 0 : Number(o.amount), durationSeconds: 86400, witness: true })]);
@@ -2779,7 +2779,7 @@ export class LiteWallet {
       ({ all, confirmed } = await this.btcCoins({ skipSync: true }));
       pay = payCoinsFor(confirmed, all, base + feeFor([P2TR_SCRIPT]), perInput);
     }
-    if (!pay) throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add from Bitcoin under RGB balance on Home.`);
+    if (!pay) throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.`);
     const bis = await Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint)));
     const paid = bis.reduce((t, b) => t + BigInt(b.sats), 0n);
     let change = paid - base - feeFor(bis.map((b) => b.script));
