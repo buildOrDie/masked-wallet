@@ -164,6 +164,18 @@ export class SignetWallet {
     this.unpostedAt = Date.now();
     return this.mutate((w) => w.recoverUnpostedPurchases(this.instantStore(), this.profile.nftSold, { minAgeMs: 5 * 60_000 }));
   }
+  /** 2.32.44: recover one lost Instant purchase by its transaction ID (manual, when the automatic recovery can't see it). @param {string} txid @returns {Promise<{ txid: string, assetId: string }>} */
+  async recoverPurchaseByTxid(txid) {
+    if (typeof this.wallet?.recoverPurchaseByTxid !== 'function') throw new Error('This version can\'t recover a purchase by its transaction ID. Update MASKED.');
+    if (!this.profile?.nftSold) throw new Error('No market is configured for this wallet.');
+    return this.mutate((w) => w.recoverPurchaseByTxid(this.profile.nftSold, txid));
+  }
+  /** 2.32.44: recover several lost Instant purchases at once, by their transaction IDs. @param {string[]} txids @returns {Promise<{ recovered: Array<{ txid: string, assetId: string }>, failed: Array<{ txid: string, error: string }> }>} */
+  async recoverPurchasesByTxids(txids) {
+    if (typeof this.wallet?.recoverPurchasesByTxids !== 'function') throw new Error('This version can\'t recover purchases by transaction ID. Update MASKED.');
+    if (!this.profile?.nftSold) throw new Error('No market is configured for this wallet.');
+    return this.mutate((w) => w.recoverPurchasesByTxids(this.profile.nftSold, txids));
+  }
   async recoverNfts(sources, onStep = () => {}) {
     const net = this.profile.id, added = new Map(), waiting = new Map();
     let read = 0, failed = 0;

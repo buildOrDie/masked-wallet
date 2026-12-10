@@ -88,7 +88,7 @@ const hostOf = (u) => { try { return new URL(proxyUrl(u)).host; } catch { return
 /** Errors that mean "no RGB outputs to put the asset on yet". */
 const NEEDS_OUTPUTS = /insufficient ?allocation|allocation ?slots|insufficient bitcoin|InsufficientBitcoins|no (colorable|available) (utxo|output)s?/i;
 
-const EMPTY_FIELDS = () => ({ name: '', ticker: '', supply: '', precision: '2', sendTo: '', sendAmt: '', recvAsset: '', recvAmt: '', recvExpiry: '86400', recvType: '' });
+const EMPTY_FIELDS = () => ({ name: '', ticker: '', supply: '', precision: '2', sendTo: '', sendAmt: '', recvAsset: '', recvAmt: '', recvExpiry: '86400', recvType: '', recoverTxid: '' });
 /** How long an invoice works: 1 hour, 24 hours, 7 days. */
 export const RGB_EXPIRY = [['3600', '1 hour'], ['86400', '24 hours'], ['604800', '7 days']];
 /** Test BTC a blind invoice needs (one RGB output, set up on demand). Below it, Receive suggests a witness invoice. */
@@ -1836,6 +1836,23 @@ export class WalletRgb {
         if (cloudError && !r.added.length) app.toast(`Couldn't reach your cloud backups (${cloudError}). Check your connection (a VPN may help), then try again.`, 6000);
         } finally { this.recovering = ''; app.render(); }
       });
+      case 'recoverByTxid': return this.run(async () => {
+        if (!this.service?.recoverPurchasesByTxids) throw new Error('Open RGB first.');
+        const txids = String(this.fields.recoverTxid || '').split(/[^0-9a-fA-F]+/).map((x) => x.toLowerCase()).filter((x) => x.length === 64);
+        if (!txids.length) throw new Error('Paste one or more purchase transaction IDs (64 hex characters each).');
+        this.recovering = txids.length > 1 ? `Recovering ${txids.length} purchases…` : 'Recovering your purchase…'; app.render();
+        try {
+          const { recovered, already = [], notMine = [], failed } = await this.service.recoverPurchasesByTxids(txids);
+          if (recovered.length || already.length) this.fields.recoverTxid = [...notMine, ...failed].map((f) => f.txid).join('\n');
+          this.message = '';
+          await this.refresh();
+          if (recovered.length) app.toast(recovered.length === 1 ? 'Found your purchase: it shows after the next refresh (a minute or two)' : `Found ${recovered.length} purchases: they show after the next refresh (a minute or two)`, 8000);
+          if (already.length) app.toast(`${already.length} already in your wallet`, 5000);
+          if (notMine.length) app.toast(`${notMine.length} on a coin another wallet owns, not yours to recover`, 6000);
+          if (failed.length) throw new Error(`${failed.length} couldn't be recovered: check the transaction ID${failed.length > 1 ? 's' : ''} and try again.`);
+          return { recovered, already, notMine, failed };
+        } finally { this.recovering = ''; app.render(); }
+      });
       case 'repairCheck': return this.run(async () => {
         const gone = await this.service.repairFromChain({ fix: false });
         this.repair = { gone, at: Date.now() };
@@ -1875,6 +1892,7 @@ export class WalletRgb {
         app.toast('RGB is in use here now');
       });
       case 'homeTab': state.f.rgbHome = arg === 'nft' ? 'nft' : 'tok'; this.homeTab = state.f.rgbHome; return app.render();
+      case 'showRecover': state.f.rgbRecover = !state.f.rgbRecover; return app.render();
       case 'hubTab':
         state.f.rgbHub = ['activity', 'locked', 'backup'].includes(arg) ? arg : 'activity';
         if (state.f.rgbHub === 'locked' && !this.outputs && !this.busy) return this.run(async () => { this.outputs = this.withoutDropped(await this.service.outputsReport()); }, { quiet: true, wait: true });

@@ -272,6 +272,9 @@ export class RgbHome {
       <div class="rgb-top">${feeRow}${listingsRow(r)}</div>
       ${tabs}
       <div class="rgb-rows">${tab === 'nft' ? nftRows(r, cols) : tokRows}</div>
+      ${app.state.f.rgbRecover
+    ? recoverByTxidBox(r)
+    : `<button class="hint hint-cta rgb-recover-cta" data-rgb="showRecover"><span class="hint-ic">${I.recv}</span><span><b>Can't find an NFT you bought?</b><span>Bring it back with its transaction ID.</span></span><span class="chev">›</span></button>`}
     </section>`;
   }
 }
@@ -312,6 +315,21 @@ export function nftTraitsCard(m) {
   return `<section class="card nft-traits"><div class="list-h"><b>Traits</b>${m.rarity ? `<span class="muted small">${esc(m.rarity)}</span>` : ''}</div>
     ${m.description ? `<p class="small muted">${esc(m.description)}</p>` : ''}
     <div class="trait-grid">${m.traits.map(([k, v]) => `<div class="trait"><span class="muted small">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div></section>`;
+}
+
+/**
+ * 2.32.44: paste purchase transaction IDs to recover NFTs bought on the market whose data never arrived. Used in
+ * Settings and, so it is easy to find, on Home: a buyer whose NFTs all failed to load sees no collections at all, so
+ * a recovery buried in Settings is the last place they would look.
+ */
+export function recoverByTxidBox(r) {
+  return `<div class="rgb-recover-txid">
+    <p class="muted small">Bought NFTs that still haven't shown up? Paste the purchase transaction IDs, one per line, and MASKED fetches them from the market and adds them back.</p>
+    <textarea class="in" rows="3" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Purchase transaction IDs, one per line" data-rgb-field="recoverTxid" ${r.busy || r.recovering ? 'disabled' : ''}>${esc(r.fields?.recoverTxid || '')}</textarea>
+    ${r.recovering
+    ? `<button class="btn ghost wide spin" disabled>${I.refresh}<span>${esc(r.recovering)}</span></button>`
+    : `<button class="btn ghost wide" data-rgb="recoverByTxid" ${r.busy ? 'disabled' : ''}>${r.busy ? 'Working…' : 'Recover by transaction ID'}</button>`}
+  </div>`;
 }
 
 /** The NFTs (RGB21 / UDA) this wallet holds, on Home: one row per collection, opening its own page. */
@@ -776,7 +794,8 @@ export class RgbSettings {
       <p class="muted small">If NFTs you minted or bought are gone, MASKED looks through your cloud backups, your contract vault (every NFT contract this wallet saved, never replaced), this browser's earlier states and the MASKED launchpad (it keeps every NFT minted there) and adds back any it finds. Nothing is replaced or sent.</p>
       ${r.recovering
     ? `<button class="btn ghost wide spin" disabled>${I.refresh}<span>${esc(r.recovering)}</span></button>`
-    : `<button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}`}</div>`;
+    : `<button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}`}
+      ${recoverByTxidBox(r)}</div>`;
   }
   /** Check against the chain: outputs this wallet counts that another copy of it already spent. */
   static repair(r) {

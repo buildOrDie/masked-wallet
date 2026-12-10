@@ -3087,6 +3087,79 @@ export class LiteWallet {
     if (done.length) await this.save();
     return done;
   }
+
+  /**
+   * 2.32.44: recover one Instant purchase this wallet lost the record of (a cleared or new browser profile, or the
+   * buy window closed before the transfer was saved), which the automatic recovery can't see because there is no
+   * pending invoice to match. The asset is already on this wallet's output 2 of `txid`; the market still serves the
+   * transfer by its TX (soldByTx). This fetches it, completes it with the on-chain transaction, adds the NFT's files,
+   * hands the owned output and the completed transfer to the engine, and refreshes to validate and assign it. The
+   * market is trusted with nothing: the transfer is checked against the chain and the files against their digests.
+   * Returns { txid, assetId }. Throws a plain, user-facing message on any problem.
+   * @param {string} soldUrl the market's sold listings by TX (…/<txid>)
+   * @param {string} txid the purchase transaction ID
+   */
+  async recoverPurchaseByTxid(soldUrl, txid, { fetchFn = fetch, doRefresh = true, have = null } = {}) {
+    const t = String(txid || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(t)) throw new Error('Enter the purchase transaction ID (64 hex characters).');
+    if (!soldUrl || typeof this.wallet?.recoverWitnessPurchase !== 'function' || typeof this.lib.WasmWallet?.completePresignedConsignment !== 'function') {
+      throw new Error('This version can\'t recover a purchase by its transaction ID. Update MASKED.');
+    }
+    const online = this.requireOnline();
+    const r = await fetchFn(`${soldUrl}/${encodeURIComponent(t)}`);
+    if (!r.ok) throw new Error('No purchase for that transaction ID on the market.');
+    const sold = await r.json();
+    if (String(sold?.txid || '').toLowerCase() !== t || !sold.consignment || !sold.templateTxid) {
+      throw new Error('The market has no recoverable data for that transaction ID.');
+    }
+    const assetId = String(sold.assetId || '');
+    // already in this wallet (its NFT shows): nothing to recover, so report it as present instead of failing
+    if (assetId && (have ? have.has(assetId) : await this.isNftAsset(assetId))) return { txid: t, assetId, status: 'present' };
+    // complete the pre-signed transfer with the final transaction, as the automatic recovery does
+    const full = (await (await this.esplora(`/tx/${t}/hex`)).text()).trim();
+    const completed = this.lib.WasmWallet.completePresignedConsignment(unb64(String(sold.consignment)), String(sold.templateTxid), full);
+    // the asset is on output 2; its script tells the engine which owned coin to recover onto
+    const tx = await (await this.esplora(`/tx/${t}`)).json();
+    const script = String(tx?.vout?.[INSTANT_SEAL_OUTPUT]?.scriptpubkey || '');
+    if (!script) throw new Error('That transaction has no RGB output to recover.');
+    // the NFT's files must be in the engine before it validates the transfer
+    const media = Array.isArray(sold.media) && sold.media.length ? listingMedia({ media: sold.media }) : [];
+    for (const m of media) this.wallet.addMediaFile(unb64(m.data));
+    // stage the receive for the owned output; the refresh validates and assigns it (and settles once confirmed)
+    await this.wallet.recoverWitnessPurchase(online, t, INSTANT_SEAL_OUTPUT, script, this.transport, completed);
+    if (doRefresh) { try { await this.wallet.refresh(online, null, [], false); } catch { /* assigned on the next refresh */ } await this.save(); }
+    return { txid: t, assetId, status: 'recovered' };
+  }
+
+  /**
+   * 2.32.44: recover several lost Instant purchases at once (a buyer who bought many and lost the record of them all,
+   * e.g. a wiped browser). Stages each by its TX, then refreshes once so the whole set validates and assigns together.
+   * Returns { recovered: [{ txid, assetId }], failed: [{ txid, error }] }. One bad TX never stops the rest.
+   * @param {string} soldUrl the market's sold listings by TX
+   * @param {string[]} txids the purchase transaction IDs
+   */
+  async recoverPurchasesByTxids(soldUrl, txids, { fetchFn = fetch } = {}) {
+    const list = [...new Set((Array.isArray(txids) ? txids : []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => /^[0-9a-f]{64}$/.test(x)))];
+    if (!list.length) throw new Error('Paste one or more purchase transaction IDs (64 hex characters each).');
+    // the NFTs this wallet already holds: those txids are reported as "already in your wallet", not as failures
+    const have = new Set();
+    try { for (const x of plain(this.wallet.listAssets([]) || {})?.uda || []) if (x?.assetId) have.add(String(x.assetId)); } catch { /* none known: every txid is tried */ }
+    const recovered = [], already = [], notMine = [], failed = [];
+    for (const t of list) {
+      try {
+        const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have });
+        (res.status === 'present' ? already : recovered).push(res);
+      } catch (e) {
+        const msg = String(e?.message || e);
+        console.warn('[MASKED recover]', t, '→', msg); // 2.32.47: surface the raw engine error in the console for support
+        // the engine refuses an output that isn't this wallet's: a valid TX, just someone else's purchase, not a bad ID
+        (/not this wallet'?s|nothing to recover onto/i.test(msg) ? notMine : failed).push({ txid: t, error: msg });
+      }
+    }
+    // one refresh validates and assigns everything staged above, instead of one per purchase
+    if (recovered.length) { try { await this.wallet.refresh(this.requireOnline(), null, [], false); } catch { /* assigned on the next refresh */ } await this.save(); }
+    return { recovered, already, notMine, failed };
+  }
   /** @type {Set<string>} */
   get purchases() { return this._purchases || new Set(); }
   /** The invoices of this wallet's Instant purchases (see postOwnV1). */

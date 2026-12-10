@@ -11,7 +11,7 @@ index 884d686..e2896b5 100644
  rgb-strict-encoding = { version = "=1.0.5", default-features = false, features = [
      "bitcoin",
 diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
-index 51b6efd..0e55553 100644
+index 51b6efd..642d6df 100644
 --- a/bindings/wasm/src/lib.rs
 +++ b/bindings/wasm/src/lib.rs
 @@ -77,6 +77,27 @@ pub fn init() {
@@ -258,7 +258,7 @@ index 51b6efd..0e55553 100644
      #[wasm_bindgen(js_name = "getAddress")]
      pub fn get_address(&self) -> Result<String, JsValue> {
          self.inner
-@@ -635,6 +858,422 @@ impl WasmWallet {
+@@ -635,6 +858,447 @@ impl WasmWallet {
          to_js(&result)
      }
  
@@ -365,6 +365,31 @@ index 51b6efd..0e55553 100644
 +        let list: Vec<String> = serde_wasm_bindgen::from_value(ids_js).map_err(|e| JsValue::from_str(&format!("Invalid recipient IDs: {e}")))?;
 +        self.inner.borrow_mut().set_presigned_receives(list);
 +        Ok(())
++    }
++
++    /// MASKED: recover a secondary-market Instant purchase whose receive record was lost (a cleared or new
++    /// browser profile, or the buy window closed before the transfer was saved). The asset is already on this
++    /// wallet's output `vout` of `txid`; `script_hex` is that output's scriptPubKey (from the purchase TX),
++    /// `consignment` the transfer the market still serves for it (soldByTx), `transfer_server` any RGB transfer
++    /// server URL (not contacted). Stages the receive; add the NFT's files with `addMediaFile` first, then the
++    /// next `refresh` validates and assigns it. Returns the recipient ID. Errors unless the wallet owns the output.
++    #[wasm_bindgen(js_name = "recoverWitnessPurchase")]
++    #[allow(clippy::too_many_arguments)]
++    pub async fn recover_witness_purchase(
++        &self,
++        online_js: JsValue,
++        txid: String,
++        vout: u32,
++        script_hex: String,
++        transfer_server: String,
++        consignment: Vec<u8>,
++    ) -> Result<String, JsValue> {
++        let online = js_to_online_opt(online_js)?;
++        let mut wallet = self.inner.borrow_mut();
++        wallet
++            .recover_witness_purchase(online, txid, vout, script_hex, transfer_server, consignment)
++            .await
++            .map_err(|e| JsValue::from_str(&e.to_string()))
 +    }
 +
 +    /// Transactions this wallet made itself (listing and lot moves, `["txid"]`) whose outputs may be spent or listed
@@ -681,7 +706,7 @@ index 51b6efd..0e55553 100644
      /// Send RGB assets (end): broadcast a signed PSBT. Returns an OperationResult JS object.
      #[wasm_bindgen(js_name = "sendEnd")]
      pub async fn send_end(
-@@ -763,6 +1402,56 @@ impl WasmWallet {
+@@ -763,6 +1427,56 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -738,7 +763,7 @@ index 51b6efd..0e55553 100644
      /// Drain all wallet funds (end): broadcast a signed PSBT. Returns the txid string.
      #[wasm_bindgen(js_name = "drainToEnd")]
      pub async fn drain_to_end(
-@@ -1074,6 +1763,22 @@ impl WasmWallet {
+@@ -1074,6 +1788,22 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -761,7 +786,7 @@ index 51b6efd..0e55553 100644
      /// Check if the wallet needs a backup. Returns true if modified since last backup.
      #[wasm_bindgen(js_name = "backupInfo")]
      pub fn backup_info(&self) -> Result<bool, JsValue> {
-@@ -1217,7 +1922,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
+@@ -1217,7 +1947,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
  /// Works before the witness transaction is broadcast. Takes the raw consignment
  /// bytes (strict-encoded, not base64), the witness transaction ID, and the Bitcoin network.
  ///
@@ -771,7 +796,7 @@ index 51b6efd..0e55553 100644
  #[wasm_bindgen(js_name = "validateConsignmentOffchain")]
  pub fn validate_consignment_offchain(
      consignment_bytes: &[u8],
-@@ -1235,3 +1941,52 @@ pub fn validate_consignment_offchain(
+@@ -1235,3 +1966,52 @@ pub fn validate_consignment_offchain(
      .map_err(|e| JsValue::from_str(&e.to_string()))?;
      to_js(&result)
  }
@@ -1787,7 +1812,7 @@ index c5c45b2..d793073 100644
  pub(crate) mod offline;
  #[cfg(feature = "esplora")]
 diff --git a/src/wallet/offline.rs b/src/wallet/offline.rs
-index a3a9f46..5011665 100644
+index a3a9f46..f7f57bc 100644
 --- a/src/wallet/offline.rs
 +++ b/src/wallet/offline.rs
 @@ -37,7 +37,13 @@ pub(crate) const CONFIRMATION_MARGIN_SECS: u32 = 86400;
@@ -2619,7 +2644,118 @@ index a3a9f46..5011665 100644
      }
  
      pub(crate) fn sync_if_requested(
-@@ -3877,6 +4575,17 @@ impl Wallet {
+@@ -3841,6 +4539,110 @@ impl Wallet {
+         })
+     }
+ 
++    /// MASKED: recover a secondary-market Instant purchase whose receive record this wallet no longer has
++    /// (a cleared or new browser profile, or the buy window closed before the transfer was saved). The asset
++    /// is already on this wallet's output `vout` of `txid` (a witness seal); the market still serves the
++    /// transfer consignment by txid (soldByTx). Given that consignment, this rebuilds the incoming receive for
++    /// the owned output and leaves it WaitingCounterparty, so the next `refresh` validates the transfer from
++    /// scratch and assigns the allocation, exactly as on first arrival. No proxy reservation and no invoice:
++    /// a pre-signed witness seal is the public output, matched by its script with no blinding.
++    ///
++    /// `script_hex` is the scriptPubKey of that output (read from the purchase TX). The wallet must own it,
++    /// else there is nothing to recover onto and this errors. `transfer_server` is any RGB transfer server URL
++    /// (never contacted: the consignment is supplied here, so its retrieval is a no-op). The NFT's files, if
++    /// any, must be added with `addMediaFile` before the following `refresh`. Returns the recipient ID.
++    pub async fn recover_witness_purchase(
++        &mut self,
++        online: Option<Online>,
++        txid: String,
++        vout: u32,
++        script_hex: String,
++        transfer_server: String,
++        consignment: Vec<u8>,
++    ) -> Result<String, Error> {
++        #[cfg(not(feature = "esplora"))]
++        {
++            let _ = (online, txid, vout, script_hex, transfer_server, consignment);
++            Err(Error::Offline)
++        }
++        #[cfg(feature = "esplora")]
++        {
++            let online = online.ok_or(Error::OnlineNeeded)?;
++            self.check_online(online)?;
++            if consignment.is_empty() {
++                return Err(Error::Internal { details: s!("the transfer consignment is empty") });
++            }
++
++            // the owned output's script: it must be this wallet's, or there is nothing to recover onto
++            let script = ScriptBuf::from_hex(&script_hex)
++                .map_err(|_| Error::Internal { details: s!("the output script is not valid hex") })?;
++            if !self.bdk_wallet.is_mine(script.clone()) {
++                return Err(Error::Internal { details: s!("that output is not this wallet's: nothing to recover onto") });
++            }
++
++            // the pre-signed witness seal is the public output; its recipient ID is the script, no blinding
++            let network: ChainNet = self.bitcoin_network().into();
++            let beneficiary = XChainNet::with(network, beneficiary_from_script_buf(script.clone()));
++            let recipient_id = beneficiary.to_string();
++            debug!(self.logger, "Recovering purchase to recipient ID: {recipient_id}");
++
++            // make sure the purchase TX and its output are known to the wallet before relying on them
++            let outpoint = Outpoint { txid: txid.clone(), vout };
++            self.sync_db_txos(false).await?;
++            if self.database.get_txo(&outpoint)?.is_none() {
++                return Err(Error::Internal {
++                    details: s!("that output isn't on-chain for this wallet yet: refresh, then try again"),
++                });
++            }
++
++            // a per-operation key is created for the record's shape; a pre-signed receive matches its seal
++            // without the blinding derived from it, so this key is never used to decrypt anything
++            let recipient_sk = crate::encryption::gen_ed25519();
++            let recipient_vk = recipient_sk.verifying_key();
++            let created_at = now().unix_timestamp();
++            let data = ReceiveDataInternal {
++                asset_id: None,
++                detected_assignment: Assignment::Any,
++                invoice_string: String::new(),
++                recipient_id: recipient_id.clone(),
++                endpoints: vec![transfer_server.clone()],
++                created_at,
++                expiration_timestamp: created_at + 86_400,
++                recipient_type_full: RecipientTypeFull::Witness { vout: None },
++                blind_seal: None,
++                script_pubkey: Some(script),
++                operation_secret_key: recipient_sk.to_bytes().to_vec(),
++                recipient_pubkey: recipient_vk.to_bytes().to_vec(),
++                encryption: Encryption::Required,
++                retention_deadline: None,
++            };
++            self.store_receive_transfer(&data, 1)?;
++
++            // hand the refresh the consignment from here instead of a proxy (as reopen_presigned_receive does
++            // for a refused purchase), and mark the receive pre-signed so its seal matches without a blinding
++            self.presigned_receives.insert(recipient_id.clone());
++            self.received_consignments.insert(recipient_id.clone(), consignment.clone());
++            self.received_consignment_meta.insert(
++                recipient_id.clone(),
++                ReceivedConsignmentMeta {
++                    proxy_url: Some(transfer_server.clone()),
++                    transfer_id: Some(recipient_id.clone()),
++                    sender_transport_endpoint: transfer_server,
++                    // no sender is reachable; a dummy valid key keeps the shared-secret step from erroring,
++                    // its result discarded because the pre-signed seal is matched by script
++                    sender_pubkey: hex::encode(crate::encryption::gen_ed25519().verifying_key().to_bytes()),
++                    consignment_hash: hex::encode(<[u8; 32]>::from(Sha256::digest(&consignment))),
++                    batch: false,
++                },
++            );
++
++            self.update_backup_info(false)?;
++            self.flush().await?;
++            info!(self.logger, "Purchase recovery staged; the next refresh validates and assigns it");
++            Ok(recipient_id)
++        }
++    }
++
+     pub(crate) fn _get_new_address(&mut self, keychain: KeychainKind) -> Result<BdkAddress, Error> {
+         if self.wallet_data.reuse_addresses {
+             let index = self
+@@ -3877,6 +4679,17 @@ impl Wallet {
          Ok(address.to_string())
      }
  
@@ -2637,7 +2773,7 @@ index a3a9f46..5011665 100644
      /// Rotate the pinned address for the given keychain.
      ///
      /// Only meaningful when `reuse_addresses` is `true`. Increments the pinned derivation
-@@ -4019,6 +4728,7 @@ impl Wallet {
+@@ -4019,6 +4832,7 @@ impl Wallet {
              bdk_changeset: self.bdk_database.get_data().clone(),
              transfer_artifacts: self.transfer_artifacts.clone(),
              received_consignments: self.received_consignments.clone(),
@@ -2645,7 +2781,7 @@ index a3a9f46..5011665 100644
              received_consignment_meta: self.received_consignment_meta.clone(),
              received_signed_txs: self.received_signed_txs.clone(),
              received_mints: self.received_mints.clone(),
-@@ -4116,6 +4826,7 @@ impl Wallet {
+@@ -4116,6 +4930,7 @@ impl Wallet {
  
          // Restore received consignments
          self.received_consignments = snapshot.received_consignments;
@@ -2653,7 +2789,7 @@ index a3a9f46..5011665 100644
          self.received_consignment_meta = snapshot.received_consignment_meta;
          self.received_signed_txs = snapshot.received_signed_txs;
          self.received_mints = snapshot.received_mints;
-@@ -4125,7 +4836,11 @@ impl Wallet {
+@@ -4125,7 +4940,11 @@ impl Wallet {
  
          *self.rgb_stock.borrow_mut() = Some(stock);
  
@@ -2666,7 +2802,7 @@ index a3a9f46..5011665 100644
      }
  }
  
-@@ -4203,6 +4918,7 @@ pub(crate) mod address_reuse_tests {
+@@ -4203,6 +5022,7 @@ pub(crate) mod address_reuse_tests {
              transfer_artifacts: HashMap::new(),
              #[cfg(feature = "esplora")]
              received_consignments: HashMap::new(),
@@ -2674,7 +2810,7 @@ index a3a9f46..5011665 100644
              #[cfg(feature = "esplora")]
              received_consignment_meta: HashMap::new(),
              #[cfg(feature = "esplora")]
-@@ -4215,6 +4931,19 @@ pub(crate) mod address_reuse_tests {
+@@ -4215,6 +5035,19 @@ pub(crate) mod address_reuse_tests {
              rgb_stock: std::rc::Rc::new(std::cell::RefCell::new(None)),
              vss_client: None,
              last_vss_backup_error: std::cell::RefCell::new(None),
@@ -2694,7 +2830,7 @@ index a3a9f46..5011665 100644
          }
      }
  
-@@ -4271,6 +5000,125 @@ pub(crate) mod address_reuse_tests {
+@@ -4271,6 +5104,125 @@ pub(crate) mod address_reuse_tests {
      }
  }
  

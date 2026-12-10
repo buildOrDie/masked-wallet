@@ -543,7 +543,7 @@ html.app main:has(> .unlock-screen) { padding-bottom: calc(14px + env(safe-area-
 .home-toks .list-h { padding: 4px 2px; }
 .tok-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; background: var(--card); border: 1px solid rgba(247,147,26,.22); border-radius: 14px; }
 .tok-row .tok-ic { width: 34px; height: 34px; font-size: 12px; }
-#toast { position: fixed; left: 50%; bottom: 84px; transform: translate(-50%, 10px); background: #f2f2f2; color: #111; font-weight: 700; font-size: 13px; padding: 8px 16px; border-radius: 999px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 30; }
+#toast { position: fixed; left: 50%; bottom: 84px; transform: translate(-50%, 10px); max-width: min(320px, calc(100% - 32px)); text-align: center; text-wrap: balance; line-height: 1.4; background: #f2f2f2; color: #111; font-weight: 600; font-size: 13px; padding: 10px 16px; border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 30; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 

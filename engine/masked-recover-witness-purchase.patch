@@ -1,0 +1,146 @@
+--- a/src/wallet/offline.rs	2026-12-08 20:15:38.261077904 +0000
++++ b/src/wallet/offline.rs	2026-12-08 20:15:38.261489370 +0000
+@@ -4539,6 +4539,110 @@
+         })
+     }
+ 
++    /// MASKED: recover a secondary-market Instant purchase whose receive record this wallet no longer has
++    /// (a cleared or new browser profile, or the buy window closed before the transfer was saved). The asset
++    /// is already on this wallet's output `vout` of `txid` (a witness seal); the market still serves the
++    /// transfer consignment by txid (soldByTx). Given that consignment, this rebuilds the incoming receive for
++    /// the owned output and leaves it WaitingCounterparty, so the next `refresh` validates the transfer from
++    /// scratch and assigns the allocation, exactly as on first arrival. No proxy reservation and no invoice:
++    /// a pre-signed witness seal is the public output, matched by its script with no blinding.
++    ///
++    /// `script_hex` is the scriptPubKey of that output (read from the purchase TX). The wallet must own it,
++    /// else there is nothing to recover onto and this errors. `transfer_server` is any RGB transfer server URL
++    /// (never contacted: the consignment is supplied here, so its retrieval is a no-op). The NFT's files, if
++    /// any, must be added with `addMediaFile` before the following `refresh`. Returns the recipient ID.
++    pub async fn recover_witness_purchase(
++        &mut self,
++        online: Option<Online>,
++        txid: String,
++        vout: u32,
++        script_hex: String,
++        transfer_server: String,
++        consignment: Vec<u8>,
++    ) -> Result<String, Error> {
++        #[cfg(not(feature = "esplora"))]
++        {
++            let _ = (online, txid, vout, script_hex, transfer_server, consignment);
++            Err(Error::Offline)
++        }
++        #[cfg(feature = "esplora")]
++        {
++            let online = online.ok_or(Error::OnlineNeeded)?;
++            self.check_online(online)?;
++            if consignment.is_empty() {
++                return Err(Error::Internal { details: s!("the transfer consignment is empty") });
++            }
++
++            // the owned output's script: it must be this wallet's, or there is nothing to recover onto
++            let script = ScriptBuf::from_hex(&script_hex)
++                .map_err(|_| Error::Internal { details: s!("the output script is not valid hex") })?;
++            if !self.bdk_wallet.is_mine(script.clone()) {
++                return Err(Error::Internal { details: s!("that output is not this wallet's: nothing to recover onto") });
++            }
++
++            // the pre-signed witness seal is the public output; its recipient ID is the script, no blinding
++            let network: ChainNet = self.bitcoin_network().into();
++            let beneficiary = XChainNet::with(network, beneficiary_from_script_buf(script.clone()));
++            let recipient_id = beneficiary.to_string();
++            debug!(self.logger, "Recovering purchase to recipient ID: {recipient_id}");
++
++            // make sure the purchase TX and its output are known to the wallet before relying on them
++            let outpoint = Outpoint { txid: txid.clone(), vout };
++            self.sync_db_txos(false).await?;
++            if self.database.get_txo(&outpoint)?.is_none() {
++                return Err(Error::Internal {
++                    details: s!("that output isn't on-chain for this wallet yet: refresh, then try again"),
++                });
++            }
++
++            // a per-operation key is created for the record's shape; a pre-signed receive matches its seal
++            // without the blinding derived from it, so this key is never used to decrypt anything
++            let recipient_sk = crate::encryption::gen_ed25519();
++            let recipient_vk = recipient_sk.verifying_key();
++            let created_at = now().unix_timestamp();
++            let data = ReceiveDataInternal {
++                asset_id: None,
++                detected_assignment: Assignment::Any,
++                invoice_string: String::new(),
++                recipient_id: recipient_id.clone(),
++                endpoints: vec![transfer_server.clone()],
++                created_at,
++                expiration_timestamp: created_at + 86_400,
++                recipient_type_full: RecipientTypeFull::Witness { vout: None },
++                blind_seal: None,
++                script_pubkey: Some(script),
++                operation_secret_key: recipient_sk.to_bytes().to_vec(),
++                recipient_pubkey: recipient_vk.to_bytes().to_vec(),
++                encryption: Encryption::Required,
++                retention_deadline: None,
++            };
++            self.store_receive_transfer(&data, 1)?;
++
++            // hand the refresh the consignment from here instead of a proxy (as reopen_presigned_receive does
++            // for a refused purchase), and mark the receive pre-signed so its seal matches without a blinding
++            self.presigned_receives.insert(recipient_id.clone());
++            self.received_consignments.insert(recipient_id.clone(), consignment.clone());
++            self.received_consignment_meta.insert(
++                recipient_id.clone(),
++                ReceivedConsignmentMeta {
++                    proxy_url: Some(transfer_server.clone()),
++                    transfer_id: Some(recipient_id.clone()),
++                    sender_transport_endpoint: transfer_server,
++                    // no sender is reachable; a dummy valid key keeps the shared-secret step from erroring,
++                    // its result discarded because the pre-signed seal is matched by script
++                    sender_pubkey: hex::encode(crate::encryption::gen_ed25519().verifying_key().to_bytes()),
++                    consignment_hash: hex::encode(<[u8; 32]>::from(Sha256::digest(&consignment))),
++                    batch: false,
++                },
++            );
++
++            self.update_backup_info(false)?;
++            self.flush().await?;
++            info!(self.logger, "Purchase recovery staged; the next refresh validates and assigns it");
++            Ok(recipient_id)
++        }
++    }
++
+     pub(crate) fn _get_new_address(&mut self, keychain: KeychainKind) -> Result<BdkAddress, Error> {
+         if self.wallet_data.reuse_addresses {
+             let index = self
+--- a/bindings/wasm/src/lib.rs	2026-12-08 20:15:38.262152219 +0000
++++ b/bindings/wasm/src/lib.rs	2026-12-08 20:15:38.262358676 +0000
+@@ -963,6 +963,30 @@
+         Ok(())
+     }
+ 
++    /// MASKED: recover a secondary-market Instant purchase whose receive record was lost (a cleared or new
++    /// browser profile, or the buy window closed before the transfer was saved). The asset is already on this
++    /// wallet's output `vout` of `txid`; `script_hex` is that output's scriptPubKey (from the purchase TX),
++    /// `consignment` the transfer the market still serves for it (soldByTx), `transfer_server` any RGB transfer
++    /// server URL (not contacted). Stages the receive; add the NFT's files with `addMediaFile` first, then the
++    /// next `refresh` validates and assigns it. Returns the recipient ID. Errors unless the wallet owns the output.
++    #[wasm_bindgen(js_name = "recoverWitnessPurchase")]
++    #[allow(clippy::too_many_arguments)]
++    pub async fn recover_witness_purchase(
++        &self,
++        online_js: JsValue,
++        txid: String,
++        vout: u32,
++        script_hex: String,
++        transfer_server: String,
++        consignment: Vec<u8>,
++    ) -> Result<String, JsValue> {
++        let online = js_to_online_opt(online_js)?;
++        let mut wallet = self.inner.borrow_mut();
++        wallet
++            .recover_witness_purchase(online, txid, vout, script_hex, transfer_server, consignment)
++            .await
++            .map_err(|e| JsValue::from_str(&e.to_string()))
++    }
+ 
+     /// Transactions this wallet made itself (listing and lot moves, `["txid"]`) whose outputs may be spent or listed
+     /// before they confirm.
