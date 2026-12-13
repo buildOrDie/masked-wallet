@@ -5298,8 +5298,8 @@ index ca96b4a..a509897 100644
 +        if amount == 0 {
 +            return Err(Error::InvalidAmountZero);
 +        }
-+        if price_sats < 1000 {
-+            return Err(Error::Internal { details: s!("the price must be at least 1,000 sats") });
++        if price_sats < 330 {
++            return Err(Error::Internal { details: s!("the price must be at least 330 sats") });
 +        }
 +        let op = parse_db_outpoint(&outpoint)?;
 +        let payout = ScriptBuf::from_hex(payout_script.trim())

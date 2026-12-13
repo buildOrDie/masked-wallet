@@ -1166,6 +1166,7 @@ export const ZH_CN = {
   "The seller's output is not what the listing says.": "卖家的输出与挂单所述不符。",
   "This is your own listing.": "这是你自己的挂单。",
   "This MASKED build can't make Instant listings yet. Update MASKED.": "此版本的 MASKED 还不能创建即时挂单。请更新 MASKED。",
+  "This MASKED build can't mint this collection's token yet. Update MASKED, then try again.": "此版本的 MASKED 还不能铸造该系列的代币。请更新 MASKED，然后重试。",
   "The listing was not signed yet: nothing to move.": "挂单尚未签署：无需移动。",
   "Share your RGB tokens": "分享你的 RGB 代币",
   "none yet": "暂无",

@@ -120,6 +120,18 @@ export function swapParams(method, p) {
       payout: { script: str(pay.script, 200, 'payout.script'), sats: Number(pay.sats) },
       back: { script: str(back.script, 200, 'back.script'), sats: Number(back.sats) },
       sealVout: Number(m.sealVout), sealSats: Number(m.sealSats),
+      // token gift (SIGNET-DRAFT): the pre-signed gift coin, its consignment and the co-seal outputs. Kept through the
+      // provider so mintClaim can route to the gift path; the wallet re-checks every field before it signs.
+      ...(m.gift && typeof m.gift === 'object' ? { gift: {
+        assetId: str(m.gift.assetId, 120, 'gift.assetId'),
+        perNft: String(m.gift.perNft),
+        consignment: str(m.gift.consignment, 4_000_000, 'gift.consignment'),
+        claimPsbt: str(m.gift.claimPsbt, 200_000, 'gift.claimPsbt'),
+        sealVout: Number(m.gift.sealVout), sealSats: Number(m.gift.sealSats),
+        coin: { outpoint: String(m.gift.coin?.outpoint || ''), sats: Number(m.gift.coin?.sats), script: str(m.gift.coin?.script, 200, 'gift.coin.script') },
+        back: { script: str(m.gift.back?.script, 200, 'gift.back.script'), sats: Number(m.gift.back?.sats) },
+        price: { script: str(m.gift.price?.script, 200, 'gift.price.script'), sats: Number(m.gift.price?.sats) },
+      } } : {}),
     } };
     // a batch mint (2.32.2): each NFT's recipe and files, and its output
     if (Array.isArray(m.nfts) && m.nfts.length) {
@@ -220,7 +232,8 @@ export const tradeView = (t) => ({ address: t.address, publicKey: t.publicKey, i
 /**
  * @param {{ getPublic: () => Promise<any>, getTrade: () => Promise<any>, getSites: () => Promise<Record<string, any>>,
  *   setSites: (s: Record<string, any>) => Promise<void>, openApproval: (origin: string, method: string, params: any) => Promise<any>,
- *   emitTo: (origin: string, event: string, data: any) => void, getRgbShare?: ((net: string, address: string) => Promise<{ at: number, list: any[] } | null>) | null }} deps
+ *   emitTo: (origin: string, event: string, data: any) => void, getRgbShare?: ((net: string, address: string) => Promise<{ at: number, list: any[] } | null>) | null,
+ *   getRgbReady?: ((net: string) => Promise<any>) | null }} deps
  * @returns {(origin: string, method: string, params: any) => Promise<any>}
  */
 export function makeHandler({ getPublic, getTrade, getSites, setSites, openApproval, emitTo, getRgbShare = null, getRgbReady = null }) {

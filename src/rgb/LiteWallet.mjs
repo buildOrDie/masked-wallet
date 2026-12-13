@@ -15,7 +15,7 @@ import { mediaStore } from './mediaStore.mjs';
 const sellerNet = (e) => BigInt(e.priceSats) - BigInt(e.royaltySats || 0);
 /** The PSBT (base64) with one more output at the end (a royalty, 2.32.17). Inputs, their data and signatures stay. */
 export function withOutput(psbtB64, script, sats) {
-  const tx = btc.Transaction.fromPSBT(base64.decode(String(psbtB64)), { allowUnknownOutputs: true, allowUnknownInputs: true, allowUnknown: true, disableScriptCheck: true });
+  const tx = btc.Transaction.fromPSBT(base64.decode(String(psbtB64)), { allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true });
   // true: past scure's "signed outputs" guard: the one signed input is SIGHASH_SINGLE (it covers output 1 only)
   tx.addOutput({ script: hex.decode(String(script)), amount: BigInt(sats) }, true);
   return base64.encode(tx.toPSBT());
@@ -150,6 +150,8 @@ export class LiteWallet {
     this.net = rgbNetwork(params.network);
     /** How long a broadcast check waits before asking the block servers again (ms). */
     this.recheckMs = 2000;
+    /** True while the RGB engine holds its state across awaits (set by SignetWallet.exclusive); reads wait. */
+    this.engineBusy = false;
     // the RGB 0.11.2 engine speaks only transfer server protocol 1.0: its own servers (the 0.2 ones can't be used)
     const v1 = this.engineV1;
     this.transport = rpcEndpoint(v1 ? (params.transportEndpointV1 || params.transportEndpoint) : params.transportEndpoint);
@@ -635,7 +637,7 @@ export class LiteWallet {
    * one spare RGB output with it (it needs one to free), the rest stay for receiving tokens. Outputs holding tokens
    * never move, and launchpad NFT outputs this wallet can't see stop it (see guardSweep).
    * @param {{ parts?: number, feeRate?: number, protect?: string[]|null }} [o]
-   * @returns {Promise<{ txid: string, parts: number }>}
+   * @returns {Promise<{ txid: string, parts: number, prepared?: number }>}
    */
   async splitCoins({ parts = 4, feeRate = 1, protect = null } = {}) {
     if (!this.canFreeSpare) throw new Error('This RGB engine can\'t split coins yet. Update MASKED.');
@@ -2722,6 +2724,106 @@ export class LiteWallet {
   get canClaimMint() {
     return this.canCosign && ['udaGenesisFor', 'adoptUdaGenesis', 'coloredAddress'].every((f) => typeof this.wallet?.[f] === 'function');
   }
+  /** Can this build mint a token-gift claim (co-seal an RGB20 onto the NFT in one transaction, via the cosign path)? */
+  get canClaimMintGift() { return this.canClaimMint && this.canCosign; }
+  /**
+   * A launchpad claim that co-seals a token gift (SIGNET-DRAFT). One transaction, built on the co-signed-sale path:
+   * the launchpad's input is a pre-signed gift coin holding exactly `perNft` of an RGB20, its sats returning to the
+   * escrow (output 1); this wallet receives `perNft` onto the NFT's seal (output 2) and mints the NFT's UDA there too;
+   * the price goes to the launchpad (output 3). The launchpad co-signs the gift coin while the claim holds. The UDA
+   * genesis needs no commitment (output 0 carries only the gift transfer), so the one opret is the gift's.
+   */
+  async mintClaimGift({ offerId, network, offer, listing, feeRate, onStep = (_t) => {} }, store) {
+    if (!this.canClaimMintGift) throw new Error('This MASKED build can\'t mint this collection\'s token yet. Update MASKED, then try again.');
+    this.checkNet(network);
+    const id = String(offerId);
+    const price = BigInt(String(offer?.priceSats ?? ''));
+    if (!(price > 0n)) throw new Error('The claim has no price.');
+    const m = listing.mint, g = m.gift;
+    if (!g?.assetId || !g.claimPsbt || !g.consignment) throw new Error('The claim\'s token gift is incomplete.');
+    if (Number(g.sealVout) !== 2) throw new Error('The claim asks for an output MASKED doesn\'t make.');
+    const perNft = Number(g.perNft);
+    if (!(perNft >= 1)) throw new Error('The claim\'s token gift amount is not valid.');
+    const done = store.get(id);
+    if (done?.mint && done.txid && !done.failed) {
+      if (await this.knowsTx(done.txid)) return { txid: done.txid };
+      if (done.partialHex && Date.now() - Number(done.at || 0) < 10 * 60_000) return { txid: done.txid, contracts: [{ kind: 'uda-genesis', assetId: done.assetId, name: String(done.names?.[0] || ''), txid: done.txid, vout: 2, genesis: done.genesis, files: done.files }], mint: { tx: done.partialHex, genesis: done.genesis } };
+      store.del?.(id);
+    }
+    // the one NFT (gift claims are single-NFT in v1): its recipe and files, like a plain claim's
+    const x = { recipe: m.recipe || {}, media: m.media, attachments: m.attachments };
+    const r0 = x.recipe;
+    if (!/^[A-Z0-9]{1,8}$/.test(String(r0.ticker || '')) || !String(r0.name || '') || String(r0.name).length > 60) throw new Error('The claim\'s NFT has no valid name or ticker.');
+    if (!IMAGE_MIME.test(String(x.media?.mime || ''))) throw new Error('The claim\'s picture isn\'t an image.');
+    const media = unb64(String(x.media.data || ''));
+    if (!media.length || media.length > 2_000_000) throw new Error('The claim\'s picture is missing or too large.');
+    const atts = (x.attachments || []).map((a) => ({ bytes: unb64(String(a.data || '')), mime: String(a.mime || '') }));
+    if (atts.length > 20 || atts.some((a) => !a.bytes.length || a.bytes.length > 2_000_000 || !/^[a-z]+\/[a-z0-9.+-]+$/.test(a.mime))) throw new Error('The claim\'s files are not valid.');
+    if (r0.preview === true && typeof this.wallet.udaPreview !== 'function') throw new Error('This collection\'s NFTs carry their picture inside: update MASKED to the latest version to mint them.');
+    if (!(Number(g.sealSats) >= 330)) throw new Error('The claim asks for an output MASKED doesn\'t make.');
+    if (BigInt(g.price?.sats ?? -1) !== price) throw new Error('The claim pays another amount than its price.');
+    if (!/^[0-9a-f]{4,200}$/.test(String(g.price?.script || '')) || !/^[0-9a-f]{4,200}$/.test(String(g.back?.script || ''))) throw new Error('The claim\'s outputs are not valid.');
+    const online = this.requireOnline();
+    // the pre-signed gift coin (the launchpad's input): it exists, with the sats the claim returns to the escrow
+    const ci = await this.outpointInfo(String(g.coin?.outpoint || ''));
+    if (BigInt(ci.sats) !== BigInt(g.back.sats) || BigInt(g.coin.sats) !== BigInt(ci.sats)) throw new Error('The launchpad\'s gift coin doesn\'t match the claim.');
+    // VERIFY(signet): cosignedListingInfo on the gift coin's pre-signed template (templateTxid, payout/seller scripts)
+    let info;
+    try { info = plain(this.lib.WasmWallet.cosignedListingInfo(String(g.claimPsbt))); } catch (e) { throw new Error(`The gift coin's listing does not check out: ${e?.message || e}`); }
+    const rate = Math.max(BUY_FEE_MIN, Number(feeRate) || 1);
+    const seal = BigInt(Number(g.sealSats));
+    // the gift's seal: a witness receive onto a fresh address = output 2 (the NFT's seal). First sight of the token can
+    // be AssetNotFound, so fall back to a receive-any invoice, as the engine does for sends.
+    onStep('Preparing your token gift…');
+    let rr;
+    try { rr = await this.onchainReceive({ assetId: g.assetId, amount: perNft, durationSeconds: 86400, witness: true }); }
+    catch (e) { if (!/AssetNotFound/i.test(String(e?.message || e))) throw e; rr = await this.onchainReceive({ assetId: null, amount: perNft, durationSeconds: 86400, witness: true }); }
+    const sealScript = this.lib.WasmWallet.witnessSealScript(rr.invoice);
+    // size: the gift coin (seller) + this wallet's coins; outputs opret, payout(1), seal(2), price(3), change
+    const feeFor = (ins, change = true) => BigInt(Math.ceil(rate * txVbytes([info.sellerScript || ci.script || P2TR_SCRIPT, ...ins], [OPRET_SCRIPT, info.payoutScript || g.back.script, P2TR_SCRIPT, g.price.script, ...(change ? [P2TR_SCRIPT] : [])])));
+    const perInput = feeFor([P2TR_SCRIPT, P2TR_SCRIPT]) - feeFor([P2TR_SCRIPT]);
+    const base = price + seal + BigInt(Number(g.salePriceSats) || 1000); // the claimer funds the seal and the price; the coin's sats fund output 1
+    let { all, confirmed } = await this.btcCoins({ skipSync: true });
+    let pay = payCoinsFor(confirmed, all, base + feeFor([P2TR_SCRIPT]), perInput);
+    const unspent = async (p) => !!p && (await Promise.all(p.coins.map((c) => { const [t, v] = String(c.outpoint).split(':'); return this.outspend(t, v).then((s) => !s?.spent).catch(() => false); }))).every(Boolean);
+    if (!(await unspent(pay))) { await this.wallet.sync(online); ({ all, confirmed } = await this.btcCoins({ skipSync: true })); pay = payCoinsFor(confirmed, all, base + feeFor([P2TR_SCRIPT]), perInput); }
+    if (!pay) throw new Error(`Your RGB wallet needs ${(base + feeFor([P2TR_SCRIPT])).toLocaleString('en-US')} sats in bitcoin for this. Tap Add Bitcoin under RGB balance on Home.`);
+    const bis = await Promise.all(pay.coins.map((c) => this.outpointInfo(c.outpoint)));
+    const paid = bis.reduce((t, b) => t + BigInt(b.sats), 0n);
+    let change = paid - base - feeFor(bis.map((b) => b.script));
+    if (change < 546n) change = 0n;
+    if (paid - base - feeFor(bis.map((b) => b.script), change > 0n) < 0n) throw new Error('Not enough bitcoin for the price and the network fee.');
+    const inputs = pay.coins.map((c, k) => ({ outpoint: c.outpoint, sats: bis[k].sats, script: bis[k].script, tx: bis[k].tx }));
+    onStep('Minting your NFT…');
+    // build on the pre-signed template: [opret, payout(output 1 -> escrow), seal(output 2)]. Add the price (output 3)
+    // and the change last; SIGHASH_SINGLE covers the gift coin's input and output 1 only, so later outputs are free.
+    let unsigned = this.lib.WasmWallet.presignedBuyPsbt(String(g.claimPsbt), inputs, sealScript, null, ci.tx || null);
+    unsigned = withOutput(unsigned, String(g.price.script), Number(g.price.sats));
+    if (change > 0n) unsigned = withOutput(unsigned, await this.ownScript(), Number(change));
+    const txid = String(this.lib.WasmWallet.psbtTxid(unsigned));
+    // mint the NFT's UDA onto output 2 (same seal as the gift); UDA genesis needs no commitment
+    const args = [String(r0.ticker), String(r0.name), r0.details == null || r0.details === '' ? undefined : String(r0.details), Number(r0.precision) || 0, media, String(x.media.mime), atts, txid, 2];
+    const gen = r0.preview === true ? this.wallet.udaGenesisFor(...args, true) : this.wallet.udaGenesisFor(...args);
+    const partialHex = this.lib.WasmWallet.psbtExtractHexCosigned(this.sign(unsigned));
+    // the launchpad co-signs the gift coin; checkCosignedPartial refuses a transaction that broke the pre-signed output
+    const checkTxid = this.lib.WasmWallet.checkCosignedPartial(String(g.claimPsbt), partialHex, sealScript);
+    if (String(checkTxid) !== txid) throw new Error('The gift claim\'s transaction did not check out.');
+    // the completed gift transfer (base64 consignment -> bytes), kept so this wallet receives the token once it is out
+    this.lib.WasmWallet.completePresignedConsignment(unb64(String(g.consignment)), String(info.templateTxid), partialHex);
+    const genesis = b64(gen.consignment), files = [b64(media), ...atts.map((a) => b64(a.bytes))];
+    this.journalAdd(`${txid}:2`);
+    // the co-sealed token is a transfer onto output 2 (the NFT's seal). It is accepted the same way a bought instant
+    // listing is: the completed consignment is posted to this wallet's own gift invoice (postOwnV1) and the refresh takes
+    // it in, matching the pre-signed seal without a derived blinding (expectPurchases). So keep the receive's invoice.
+    // expectPurchases is also set now so the engine expects the transfer the first time it sees the claim transaction.
+    this.expectPurchases([...this.purchases, String(rr.recipientId)]);
+    const giftAccept = { consignment: String(g.consignment), templateTxid: String(info.templateTxid), sealScript, assetId: String(g.assetId || '') };
+    store.set(id, { role: 'buyer', mint: true, gift: true, assetId: String(gen.assetId), amount: '1', priceSats: String(price), txid, partialHex, genesis, files, names: [String(r0.name)], giftRecipientId: String(rr.recipientId), giftInvoice: String(rr.invoice), giftAccept, posted: false, at: Date.now() });
+    this.spentNow(pay.coins.map((c) => c.outpoint));
+    await this.save();
+    const contracts = [{ kind: 'uda-genesis', assetId: String(gen.assetId), name: String(r0.name), txid, vout: 2, genesis, files }];
+    return { txid, assetId: String(gen.assetId), mint: { tx: partialHex, genesis }, contracts };
+  }
   /**
    * A launchpad claim minted by this wallet (2.32.1): the launchpad sends the NFT's recipe (its picture, attachments,
    * name, traits) and the claim's outputs; MASKED builds the claim's transaction (its coins, the launchpad's claim
@@ -2742,6 +2844,10 @@ export class LiteWallet {
       store.del?.(id);
     }
     const m = listing.mint;
+    try { console.info('[MASKED] claim path', { gift: !!m.gift, offerId: id }); } catch { /* no console */ }
+    // token gift (SIGNET-DRAFT): a claim that co-seals an RGB20 allocation onto the NFT, minted in one transaction via
+    // the co-signed-sale path (the launchpad's input is a pre-signed gift coin). Its layout differs from a plain claim.
+    if (m.gift) return this.mintClaimGift({ offerId, network, offer, listing, feeRate, onStep }, store);
     // one NFT, or a batch (2.32.2): several NFTs, each on its own output (3, 4, 5…) of the one transaction
     const list = Array.isArray(m.nfts) && m.nfts.length ? m.nfts : [{ recipe: m.recipe, media: m.media, attachments: m.attachments, sealVout: m.sealVout }];
     if (list.length > MINT_BATCH_MAX) throw new Error(`A claim mints ${MINT_BATCH_MAX} NFTs at most.`);
@@ -2916,6 +3022,7 @@ export class LiteWallet {
     let e = store.get(String(offerId));
     if (!e || e.role !== 'buyer' || e.posted || e.failed) return false;
     if (e.mint) {
+      try { console.info('[MASKED] mint post', { txid: String(e.txid || '').slice(0, 12), gift: !!e.gift, hasAccept: !!e.giftAccept, giftDone: !!e.giftDone }); } catch { /* no console */ }
       // an NFT this wallet minted in a launchpad claim: once the launchpad sent the claim, it's taken in (its output
       // must be known to the wallet: after the next sync)
       if (!(await this.knowsTx(e.txid))) {
@@ -2934,6 +3041,24 @@ export class LiteWallet {
       } catch (err) {
         if (/isn't in this wallet yet/.test(String(err?.message || err))) { await this.save(); return false; }
         throw err;
+      }
+      // a gift mint co-sealed a token onto output 2 (the NFT's seal): take it in exactly as a bought instant listing is.
+      // The escrow never posted the transfer to a server (the co-seal consignment is local), so complete it with the
+      // claim transaction and post it to this wallet's own gift invoice (postOwnV1); the refresh then takes it in like any
+      // incoming transfer, matching the pre-signed seal without a derived blinding (expectPurchases). The NFT above is
+      // adopted separately (idempotent via e.adopted); this credits the fungible on the same output. Retried next refresh.
+      if (e.giftAccept && !e.giftDone && e.giftRecipientId && e.giftInvoice && this.engineV1) {
+        try {
+          const online = this.requireOnline();
+          const full = (await (await this.esplora(`/tx/${e.txid}/hex`)).text()).trim();
+          const completed = this.lib.WasmWallet.completePresignedConsignment(unb64(String(e.giftAccept.consignment)), String(e.giftAccept.templateTxid), full);
+          this.expectPurchases([...this.purchases, String(e.giftRecipientId)]);
+          await this.postOwnV1({ invoice: String(e.giftInvoice), recipientId: String(e.giftRecipientId), completed: b64(completed), media: [] });
+          try { await this.wallet.refresh(online, null, [], false); } catch { /* assigned on the next refresh */ }
+          try { console.info('[MASKED] gift accepted', String(e.txid || '').slice(0, 12)); } catch { /* no console */ }
+          e = { ...e, giftDone: true };
+          store.set(String(offerId), e);
+        } catch (e2) { console.warn('[MASKED] gift accept failed', e?.txid || '', String(e2?.message || e2)); await this.save(); return false; } // the token isn't on chain yet: accept it on a later refresh
       }
       store.set(String(offerId), { ...e, posted: true, partialHex: undefined, genesis: undefined, files: undefined, batch: undefined });
       await this.keepMedia?.();

@@ -139,6 +139,8 @@ export class CloudError extends Error {
 export class RgbCloud {
   constructor({ fetchFn = (url, init) => globalThis.fetch(url, init), base = CLOUD_URL, timeout = 20000 } = {}) {
     this.fetchFn = fetchFn; this.base = base; this.timeout = timeout;
+    /** @type {number|null} Optional override for the retry wait on a 502/503/504 (ms); defaults to 1500. */
+    this.retryMs = null;
   }
   /**
    * 2.32.35: a big upload gets time for its size (20 s, plus 15 s a MB, at most 5 minutes): over a slow VPN a 10 MB

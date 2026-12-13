@@ -32,7 +32,7 @@ export class SignetWallet {
    */
   async exclusive(fn) {
     const before = this.tail || Promise.resolve();
-    let release = () => {};
+    let release = /** @type {(value?: any) => void} */ (() => {});
     const mine = new Promise((r) => { release = r; });
     this.tail = before.then(() => mine);
     let timer;
@@ -176,7 +176,7 @@ export class SignetWallet {
     if (!this.profile?.nftSold) throw new Error('No market is configured for this wallet.');
     return this.mutate((w) => w.recoverPurchasesByTxids(this.profile.nftSold, txids));
   }
-  async recoverNfts(sources, onStep = () => {}) {
+  async recoverNfts(sources, onStep = (/** @type {any[]} */ ..._a) => {}) {
     const net = this.profile.id, added = new Map(), waiting = new Map();
     let read = 0, failed = 0;
     for (let i = 0; i < sources.length; i++) {

@@ -4,6 +4,7 @@
 /** Form fields, bound to inputs with data-bind / data-set. */
 export const FORM_DEFAULTS = {
   recvKind: 'public', sendFrom: 'public', sendTo: '', sendAmount: '', fee: 'normal', feeCustom: '',
+  rgbHub: 'activity', rgbAct: 'all',
   mintTick: '', mintAmt: '', mintTo: 'self', mintOther: '', mintFrom: 'public', mintMode: 'mint',
   depTick: '', depMax: '21000000', depLim: '1000', depFrom: 'public', depResTo: 'shielded', depWho: 'self', recTick: '', recSalt: '',
   tsTick: '', tsTo: '', tsAmt: '', tsFrom: 'public', trTick: '', trAmt: '', trFrom: 'public',
