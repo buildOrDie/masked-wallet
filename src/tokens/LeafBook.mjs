@@ -66,7 +66,7 @@ export class LeafBook {
     }
     let j = null;
     try { j = JSON.parse(text); } catch {}
-    if (!r.ok) { const e = new Error(j?.error?.message || `crc20.org error ${r.status}.`); if (j?.error?.code === 'maintenance') e.maintenance = true; throw e; }
+    if (!r.ok) { const e = new Error(j?.error?.message || `crc20.org error ${r.status}.`); if (j?.error?.code === 'maintenance') (/** @type {any} */ (e)).maintenance = true; throw e; }
     return j;
   }
 

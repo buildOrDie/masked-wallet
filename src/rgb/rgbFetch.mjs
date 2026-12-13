@@ -59,6 +59,11 @@ export async function keptFetch(url) {
   try { return answer(await p, url); } finally { inflight.delete(key); }
 }
 const urlOf = (input) => (typeof input === 'string' ? input : input instanceof URL ? input.href : /** @type {any} */ (input)?.url || '');
+// rgb-lib stores transfer-server endpoints as rpc(s):// (its RgbTransport form). Native rgb-lib rewrites that to
+// http(s):// before it calls reqwest; the wasm build leaks the raw scheme to the browser's fetch, which rejects it
+// ("URL scheme rpcs is not supported") and the consignment post/GET silently fails. Rewrite it at the one place the
+// network call is actually made, and still report the original rpc(s) url back to the engine (it expects that form).
+export const httpUrl = (u) => String(u).replace(/^rpcs:\/\//i, 'https://').replace(/^rpc:\/\//i, 'http://');
 // how many transaction lookups went to the network and how many were answered here, logged now and then
 const counts = { net: 0, kept: 0, at: 0 };
 function tally(net) {
@@ -214,7 +219,7 @@ async function send(input, init) {
       let r;
       const limit = AbortSignal.timeout(timeoutMs);
       const signal = opts?.signal ? /** @type {any} */ (AbortSignal).any([opts.signal, limit]) : limit;
-      try { r = await globalThis.fetch(url, { ...(opts || {}), signal }); } catch (e) {
+      try { r = await globalThis.fetch(httpUrl(url), { ...(opts || {}), signal }); } catch (e) {
         const timedOut = limit.aborted && !opts?.signal?.aborted;
         console.warn('[RGB] request failed', /** @type {any} */ (input)?.url || String(input), timedOut ? 'no answer in time' : e?.name, e?.message || e);
         if (timedOut && i < 1) continue; // once more: a server can drop one request

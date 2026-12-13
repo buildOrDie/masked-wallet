@@ -7,7 +7,7 @@
  */
 const DB = 'masked_rgb_media', STORE = 'files';
 
-/** @returns {{ keys(): Promise<string[]>, get(d: string): Promise<Uint8Array|null>, put(d: string, b: Uint8Array): Promise<void> }} */
+/** @returns {{ keys(): Promise<string[]>, all(): Promise<[string, Uint8Array][]>, get(d: string): Promise<Uint8Array|null>, put(d: string, b: Uint8Array): Promise<void> }} */
 export function memoryMediaStore() {
   const m = new Map();
   return {

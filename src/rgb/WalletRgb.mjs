@@ -142,6 +142,10 @@ export class WalletRgb {
   constructor(app) {
     this.app = app;
     this.service = null;
+    /** @type {Set<any>|null} values a settle has already been tried for this session */
+    this.settleTried = null;
+    /** @type {string} a stable random device id, made once and kept */
+    this.deviceOnce = '';
     /** @type {Map<string, string>} NFT images by digest: data: URL, '' while loading */
     /** @type {Map<string, string | { loading?: boolean, failedAt?: number, data?: any }>} picture digest → data URL, or its state */
     this.imgs = new Map();
