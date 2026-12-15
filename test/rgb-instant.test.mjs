@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiteWallet, outspendCacheClear } from '../src/rgb/LiteWallet.mjs';
 import { exactCoinFor, freeSellerCoinFor, b64, unb64 } from '../src/rgb/swap.mjs';
+import { giftSatsOf } from '../src/dapp/ApprovalController.mjs';
 
 const ASSET = 'rgb:2dkSTbr-jFhznbPmo-TQ3Kdm9-SWcFsJA-bFZa5Ef-Q8Fy8oo';
 const T = (c) => c.repeat(64);
@@ -61,6 +62,7 @@ function wallet({ name, rgb = [], coins = [], lib, chain }) {
   w.online = { id: 1 };
   w.outpointInfo = async (op) => chain.outs[op] || (() => { throw new Error(`no ${op}`); })();
   w.ownScript = async () => '5120own';
+  w.coloredScript = () => '5120rgb'; // the RGB side's script (NFTs go there)
   w.extractHex = (p) => JSON.stringify({ seal: JSON.parse(p).seal });
   const mem = {};
   const store = { get: (k) => mem[k] || null, set: (k, v) => { mem[k] = v; }, del: (k) => { delete mem[k]; }, all: () => mem };
@@ -1297,4 +1299,112 @@ test('royalty (2.32.17): the seller signs the price less the royalty; the buyer 
   const y = mk();
   await assert.rejects(y.w.instantBuy({ offerId: 'swroyalty0005', network: 'Signet', offer: { ...offer, offerId: 'swroyalty0005' }, listing: { ...listing, royalty: { sats: '1000' } }, feeRate: 2 }, y.store), /address is not valid/);
   assert.equal(chain.posted.length, before);
+});
+
+test('a gift mint: the token on output 2 goes in before the NFTs, so the NFT sharing its output is adopted after it (no deadlock)', async () => {
+  const chain = fakeChain();
+  const b = wallet({ name: 'claimer', lib: fakeLib(), chain, coins: [] });
+  const te = (x) => new TextEncoder().encode(x);
+  let accepted = 0, failNext = true; const adopted = [];
+  b.w.knowsTx = async () => true;
+  b.w.esplora = async () => ({ text: async () => 'ff'.repeat(40) });
+  b.w.lib.WasmWallet.completePresignedConsignment = () => new Uint8Array([1]);
+  Object.defineProperty(b.w, 'engineV1', { get: () => true }); // engine v1
+  b.w.postOwnV1 = async () => { if (failNext) { failNext = false; throw new Error('Block server: tx not found'); } accepted++; };
+  // the first NFT sits on the token's witness-receive output: the engine only knows that output once the token is in
+  Object.assign(b.w.w, { sync() {}, refresh() {}, adoptUdaGenesis: (g) => { if (!accepted) throw new Error('the claim\'s output isn\'t in this wallet yet: try again after the next refresh'); adopted.push(new TextDecoder().decode(g)); return {}; } });
+  const id = 'cgift00000001';
+  b.store.set(id, { role: 'buyer', mint: true, gift: true, txid: T('9'), batch: [{ genesis: b64(te('nft1')), files: [] }, { genesis: b64(te('nft2')), files: [] }],
+    giftAccept: { consignment: b64(te('co-seal')), templateTxid: T('8') }, giftRecipientId: 'rid', giftInvoice: 'inv', posted: false, at: Date.now() });
+  // the token can't go in yet: nothing adopted, the claim stays open
+  assert.equal(await b.w.instantPost(id, b.store), false);
+  assert.deepEqual(adopted, []);
+  assert.equal(b.mem[id].posted, false);
+  // next refresh: token in first, then both NFTs, in one pass
+  assert.equal(await b.w.instantPost(id, b.store), true);
+  assert.equal(accepted, 1);
+  assert.deepEqual(adopted, ['nft1', 'nft2']);
+  assert.equal(b.mem[id].giftDone, true);
+  assert.equal(b.mem[id].posted, true);
+});
+
+test('a gift claim of 3 NFTs takes 3 of the launchpad\'s per-NFT coins in one combined transaction: layout, NFT outputs, the token kept to take in', async () => {
+  const setup = ({ combinedEngine = true } = {}) => {
+    const chain = fakeChain();
+    const mine1 = `${T('d')}:1`, mine2 = `${T('d')}:2`;
+    chain.outs[mine1] = { sats: 30000, script: '5120buy', tx: 'dd' };
+    chain.outs[mine2] = { sats: 20000, script: '5120buy', tx: 'dd' };
+    const coins = [0, 1, 2].map((k) => ({ outpoint: `${T(String(k + 1))}:0`, sats: 330, script: '5120' + 'ee'.repeat(32) }));
+    for (const c of coins) chain.outs[c.outpoint] = { sats: 330, script: '5120' + 'ee'.repeat(32), tx: 'ee' };
+    const b = wallet({ name: 'claimer', lib: fakeLib(), chain, coins: [{ outpoint: mine1, txout: { value: 30000 }, is_spent: false }, { outpoint: mine2, txout: { value: 20000 }, is_spent: false }] });
+    const seen = {};
+    if (combinedEngine) {
+      Object.assign(b.w.lib.WasmWallet, {
+        presignedCombinedClaim: (tpls, cons, ins, seal, outs, txs) => { Object.assign(seen, { tpls, ins: ins.map((i) => i.outpoint), seal, outs, txs, cons: cons.map((c) => new TextDecoder().decode(c)) }); return { psbt: JSON.stringify({ seal, n: tpls.length }), consignment: enc({ combined: tpls.length }), txid: T('9') }; },
+        psbtExtractHexCosignedCombined: (p, n) => { seen.extractN = n; return JSON.stringify({ seal: JSON.parse(p).seal, partial: true }); },
+        checkCosignedCombinedPartial: (tpls, hexTx, seal) => { const j = JSON.parse(hexTx); if (!j.partial || j.seal !== seal) throw new Error('the seal does not pay the buyer'); return T('9'); },
+      });
+    }
+    Object.defineProperty(b.w, 'canClaimMintGift', { get: () => true });
+    b.w.sign = (p) => p;
+    b.w.onchainReceive = async ({ amount }) => { seen.receive = amount; return { invoice: 'rgb:inv-gift-abcd', recipientId: 'rgift' }; };
+    seen.vouts = [];
+    Object.assign(b.w.w, { udaGenesisFor: (ticker, name, details, precision, media, mime, atts, txid, vout) => { seen.vouts.push([name, txid, vout]); return { assetId: `rgb:nft-${name}`, consignment: new TextEncoder().encode(`g:${name}`) }; } });
+    const nft = (i, vout) => ({ recipe: { ticker: 'NOGS', name: `Noggles #${i}`, precision: 0 }, media: { mime: 'image/png', data: b64(new Uint8Array([137, 80, 78, 71])) }, attachments: [], sealVout: vout });
+    const info = (c) => JSON.stringify({ info: { sellerOutpoint: c.outpoint, sellerSats: 330, payoutSats: 660, sellerScript: c.script, payoutScript: c.script } });
+    const listing = { mint: { gift: {
+      assetId: ASSET, perNft: '22', units: '66', combined: true,
+      coins: coins.map((c) => ({ ...c, claimPsbt: info(c), consignment: b64(enc({ coin: c.outpoint })), salePriceSats: 330 })),
+      sealVout: 2, sealSats: 330, price: { script: '5120' + 'aa'.repeat(32), sats: 3000 },
+      nfts: [nft(1, 2), nft(2, 6), nft(3, 7)],
+    } } };
+    const offer = { offerId: 'cgift3nfts0001', amount: '3', priceSats: '3000', state: 'OPEN' };
+    return { b, chain, coins, listing, offer, seen, nft };
+  };
+
+  const { b, coins, listing, offer, seen } = setup();
+  const r = await b.w.mintClaimGift({ offerId: offer.offerId, network: 'Signet', offer, listing, feeRate: 2 }, b.store);
+  assert.equal(r.txid, T('9'));
+  assert.equal(seen.receive, 66, 'one receive for every coin\'s token, on the one seal');
+  assert.deepEqual(seen.tpls, listing.mint.gift.coins.map((c) => c.claimPsbt), 'the coins\' templates, unsigned, in the claim\'s order');
+  assert.deepEqual(seen.cons, coins.map((c) => JSON.stringify({ coin: c.outpoint })));
+  assert.equal(seen.ins.length >= 2, true, 'two of this wallet\'s coins at least (input 2 is this wallet\'s)');
+  // outputs after the payouts: the price, the two extra NFTs' seals (on the RGB side, so they can be taken in), the change
+  assert.deepEqual(seen.outs.slice(0, 3), [{ script: '5120' + 'aa'.repeat(32), sats: 3000 }, { script: '5120rgb', sats: 330 }, { script: '5120rgb', sats: 330 }]);
+  assert.equal(seen.outs.length, 4, 'and the change');
+  assert.equal(seen.outs[3].script, '5120own');
+  // the NFTs: the first on the seal (2), the others after the price (3 coins: payouts 1, 3, 4; price 5; NFTs 6, 7)
+  assert.deepEqual(seen.vouts, [['Noggles #1', T('9'), 2], ['Noggles #2', T('9'), 6], ['Noggles #3', T('9'), 7]]);
+  assert.equal(seen.extractN, 3, 'the escrow\'s 3 inputs are left for it to sign');
+  assert.equal(r.contracts.length, 3);
+  const e = b.mem[offer.offerId];
+  assert.equal(e.batch.length, 3);
+  assert.equal(e.giftAccept.templateTxid, T('9'), 'the token goes in from the combined consignment, by the claim\'s txid');
+  assert.equal(JSON.parse(new TextDecoder().decode(unb64(e.giftAccept.consignment))).combined, 3);
+  assert.equal(e.giftInvoice, 'rgb:inv-gift-abcd');
+
+  // refusals: a coin that isn't what the claim says; NFTs on outputs this wallet doesn't make; an older engine
+  const x = setup();
+  x.listing.mint.gift.coins[1].sats = 1000;
+  await assert.rejects(x.b.w.mintClaimGift({ offerId: 'cgift3nfts0002', network: 'Signet', offer: x.offer, listing: x.listing, feeRate: 2 }, x.b.store), /gift coin doesn't match/);
+  const y = setup();
+  y.listing.mint.gift.nfts[1] = y.nft(2, 4);
+  await assert.rejects(y.b.w.mintClaimGift({ offerId: 'cgift3nfts0003', network: 'Signet', offer: y.offer, listing: y.listing, feeRate: 2 }, y.b.store), /output MASKED doesn't make/);
+  const z = setup();
+  z.listing.mint.gift.units = '44';
+  await assert.rejects(z.b.w.mintClaimGift({ offerId: 'cgift3nfts0004', network: 'Signet', offer: z.offer, listing: z.listing, feeRate: 2 }, z.b.store), /amount is not valid/);
+  // a coin whose template pays the launchpad more than the offer shows (bitcoin hidden in a payout) is refused
+  const h = setup();
+  h.listing.mint.gift.coins[2].claimPsbt = JSON.stringify({ info: { sellerOutpoint: h.coins[2].outpoint, sellerSats: 330, payoutSats: 330 + 50_000, sellerScript: h.coins[2].script, payoutScript: h.coins[2].script } });
+  await assert.rejects(h.b.w.mintClaimGift({ offerId: 'cgift3nfts0006', network: 'Signet', offer: h.offer, listing: h.listing, feeRate: 2 }, h.b.store), /asks for more than the claim shows/);
+  const old = setup({ combinedEngine: false });
+  await assert.rejects(old.b.w.mintClaimGift({ offerId: 'cgift3nfts0005', network: 'Signet', offer: old.offer, listing: old.listing, feeRate: 2 }, old.b.store), /Update MASKED/);
+});
+
+
+test('a gift claim\'s approval: what goes to the launchpad with the gift coins, counted in "You pay"', () => {
+  assert.equal(giftSatsOf(null), 0, 'not a gift claim');
+  assert.equal(giftSatsOf({ salePriceSats: 1 }), 1, 'one coin');
+  assert.equal(giftSatsOf({ coins: [{ salePriceSats: 1 }, { salePriceSats: 1 }, { salePriceSats: 1 }, { salePriceSats: 1 }] }), 4, 'four coins combined: 4 sats');
+  assert.equal(giftSatsOf({ coins: [{ salePriceSats: -5 }, { salePriceSats: 'x' }] }), 0, 'never negative');
 });

@@ -5,6 +5,7 @@ import { dayLabel, esc, fmtBtc, short } from '../../core/format.mjs';
 import { RGB_PROFILES } from '../../rgb/config.mjs';
 import { RGB_BLIND_MIN, RGB_EXPIRY, RGB_LOW_BTC } from '../../rgb/WalletRgb.mjs';
 import { View } from '../View.mjs';
+import { walletLog } from '../../app/WalletLog.mjs';
 import { I, addrChunks, btcLogo, head, qrSvg, rowKV, tokIcon } from '../html.mjs';
 
 /** Why the engine holds an empty RGB output, in words (engine: emptyUtxos). */
@@ -258,12 +259,15 @@ export class RgbHome {
     // the side you picked last stays picked (this browser); NFTs first only when there are no tokens and no pick yet
     const pick = app.state.f.rgbHome || r.homeTab;
     const tab = cols.length && (pick === 'nft' || (!list.some((a) => !a.pinned) && pick !== 'tok')) ? 'nft' : 'tok';
-    const tokRows = list.map((a) => {
+    const tokRow = (a) => {
       const { settled: s, future: fut } = r.bal(a);
       return `<button class="tok-line" data-rgb="token" data-rgb-arg="${esc(a.assetId)}">${rgbIcon(a.ticker, false, a)}
-        <span class="bal-txt"><b class="tk">${esc(a.ticker)}</b><span>${esc(a.name)}${fut > s ? ' · <span class="pend-t">incoming</span>' : ''}</span></span>
+        <span class="bal-txt"><b class="tk">${esc(a.ticker)}</b><span>${esc(a.name)}${fut > s ? ` · <span class="pend-t">incoming</span> <b class="pend-t" translate="no">+${r.amount(a, fut - s)}</b>` : ''}</span></span>
         <span class="bal-amt"><b>${r.amount(a, s)}</b><span translate="no">${esc(a.ticker)}</span></span><span class="chev">›</span></button>`;
-    }).join('') || `<div class="rgb-empty"><p class="muted small">No RGB tokens yet.</p>${r.isMain ? `<button class="btn ghost sm" data-rgb="receive">${I.recv}<span>Receive an RGB token</span></button>` : `<button class="btn ghost sm" data-rgb="mint">${I.mint}<span>Create an RGB token</span></button>`}</div>`;
+    };
+    // tokens on their way (the token a mint came with, say): shown above the NFTs too, so a minter sees both arrive
+    const incomingToks = list.filter((a) => { const { settled: s, future: fut } = r.bal(a); return fut > s; }).map(tokRow).join('');
+    const tokRows = list.map(tokRow).join('') || `<div class="rgb-empty"><p class="muted small">No RGB tokens yet.</p>${r.isMain ? `<button class="btn ghost sm" data-rgb="receive">${I.recv}<span>Receive an RGB token</span></button>` : `<button class="btn ghost sm" data-rgb="mint">${I.mint}<span>Create an RGB token</span></button>`}</div>`;
     const tabs = cols.length ? `<div class="seg rgb-tabs" role="radiogroup">
         <button role="radio" aria-checked="${tab === 'tok'}" data-rgb="homeTab" data-rgb-arg="tok">Tokens <span class="muted">${list.length}</span></button>
         <button role="radio" aria-checked="${tab === 'nft'}" data-rgb="homeTab" data-rgb-arg="nft">NFTs <span class="muted">${nftCount}</span></button></div>` : '<div class="rgb-sub">Tokens</div>';
@@ -271,7 +275,7 @@ export class RgbHome {
       <div class="list-h"><b>RGB${r.isMain ? ' <span class="badge">beta</span>' : ''}${RgbHome.cloudChip(r)}</b><span class="rgb-h-act"><button class="link small" data-rgb="refresh" ${r.busy ? 'disabled' : ''}>${r.busy ? r.busyLabel : r.quietRun ? 'Updating…' : r.data.cached ? 'Last saved · Refresh' : 'Refresh'}</button><button class="link small rgb-manage" data-rgb="hub">Activity & tools ›</button></span></div>
       <div class="rgb-top">${feeRow}${listingsRow(r)}</div>
       ${tabs}
-      <div class="rgb-rows">${tab === 'nft' ? nftRows(r, cols) : tokRows}</div>
+      <div class="rgb-rows">${tab === 'nft' ? incomingToks + nftRows(r, cols) : tokRows}</div>
       ${app.state.f.rgbRecover
     ? recoverByTxidBox(r)
     : `<button class="hint hint-cta rgb-recover-cta" data-rgb="showRecover"><span class="hint-ic">${I.recv}</span><span><b>Can't find an NFT you bought?</b><span>Bring it back with its transaction ID.</span></span><span class="chev">›</span></button>`}
@@ -677,6 +681,7 @@ export class RgbSettings {
         ${RgbSettings.repair(r)}
         ${RgbSettings.recover(r)}
         ${RgbSettings.instant(r)}
+        ${RgbSettings.log()}
         <button class="btn ghost wide" data-rgb="off" ${r.busy ? 'disabled' : ''}>Turn off RGB for now</button>
         ${r.isMain ? `<button class="btn ghost wide" data-rgb="betaOff" ${r.busy ? 'disabled' : ''}>Switch off RGB beta</button>` : ''}` : `
         ${r.exists ? '' : `<button class="btn primary wide" data-rgb="on" ${r.busy ? 'disabled' : ''}>Turn on RGB</button>`}`}
@@ -796,6 +801,17 @@ export class RgbSettings {
     ? `<button class="btn ghost wide spin" disabled>${I.refresh}<span>${esc(r.recovering)}</span></button>`
     : `<button class="btn ghost wide" data-rgb="recoverNfts" ${r.busy ? 'disabled' : ''}>Recover missing NFTs</button>${result}${wait}`}
       ${recoverByTxidBox(r)}</div>`;
+  }
+  /** Wallet log: the wallet's own [MASKED] lines (claims, mints, gifts, errors), readable without the browser console. */
+  static log() {
+    const l = walletLog.lines(80);
+    const time = (t) => new Date(t).toLocaleTimeString('en-GB');
+    const body = l.map((x) => `${esc(time(x.t))} ${x.level === 'warn' || x.level === 'error' ? '! ' : ''}${esc(x.text)}`).join('\n');
+    return `<details class="cloud-box" data-k="wlog"><summary><b>Wallet log</b></summary>
+      <p class="muted small">What MASKED did since it opened: claims, mints, gifts, errors. Copy it when something goes wrong. Nothing secret is kept, and it clears when MASKED closes.</p>
+      ${l.length ? `<pre class="mono small" translate="no" style="max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all">${body}</pre>
+      <button class="btn ghost sm" data-wlog="copy">${I.copy}<span>Copy log</span></button>
+      <button class="btn ghost sm" data-wlog="clear">Clear log</button>` : '<p class="muted small">Nothing yet.</p>'}</details>`;
   }
   /** Check against the chain: outputs this wallet counts that another copy of it already spent. */
   static repair(r) {

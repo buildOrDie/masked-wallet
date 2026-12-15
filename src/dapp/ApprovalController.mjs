@@ -14,6 +14,14 @@ import { toBase, fromBase } from '../rgb/config.mjs';
 import { rgbFundParts, proxyUrl, rgbError, RGB_CONFLICT_MSG } from '../rgb/WalletRgb.mjs';
 
 /** Methods whose approve button waits for a prepared transaction. */
+/** What a token-gift claim pays the launchpad on top of the price: each gift coin's payout over its own sats (one coin,
+ * or several combined). The wallet refuses a coin whose template asks more than this. */
+export function giftSatsOf(gift) {
+  if (!gift) return 0;
+  const one = (x) => Math.max(0, Math.floor(Number(x?.salePriceSats) || 0));
+  return Array.isArray(gift.coins) ? gift.coins.reduce((t, c) => t + one(c), 0) : one(gift);
+}
+
 export const NEEDS_PREP = ['sendBitcoin', 'inscribeTransfer', 'shareTrade', 'fundTrade', 'moveToTrade', 'returnToShielded', 'cancelShielded', 'cashuPay', 'cashuPayRequest', 'cashuReceive', 'rgbInvoice', 'rgbPay', 'rgbSwapAvailable', 'rgbListAssets', 'rgbOutputs', 'rgbFreeSpare', 'rgbBuyPrepare', 'rgbSalePrepare', 'rgbBuySign', 'rgbSaleComplete', 'rgbInstantList', 'rgbInstantListLots', 'rgbInstantListMany', 'rgbInstantBuy', 'rgbInstantBuyMany', 'rgbInstantCancel', 'rgbP2pList', 'rgbP2pBuyPrepare', 'rgbP2pSaleSign', 'rgbP2pBuySign', 'rgbP2pSaleCommit', 'rgbP2pBuyAccept', 'rgbP2pSaleFinish', 'rgbP2pCancel', 'rgbReleaseTrade'];
 const SWAP_METHODS = ['rgbSwapAvailable', 'rgbListAssets', 'rgbOutputs', 'rgbFreeSpare', 'rgbOutputs', 'rgbBuyPrepare', 'rgbSalePrepare', 'rgbBuySign', 'rgbSaleComplete', 'rgbInstantList', 'rgbInstantListLots', 'rgbInstantListMany', 'rgbInstantBuy', 'rgbInstantBuyMany', 'rgbInstantCancel', 'rgbP2pList', 'rgbP2pBuyPrepare', 'rgbP2pSaleSign', 'rgbP2pBuySign', 'rgbP2pSaleCommit', 'rgbP2pBuyAccept', 'rgbP2pSaleFinish', 'rgbP2pCancel', 'rgbReleaseTrade'];
 const RGB_METHODS = ['rgbInvoice', 'rgbPay', ...SWAP_METHODS];
@@ -412,14 +420,22 @@ export class ApprovalController {
         // output per NFT, as the mint builds it, so the fee shown is the fee paid
         const mint = m === 'rgbInstantBuy' && P.listing?.mint ? P.listing.mint : null;
         const nMint = mint ? Math.max(1, Array.isArray(mint.nfts) ? mint.nfts.length : 1) : 0;
-        const vb = mint ? txVbytes([P2TR_SCRIPT, mint.coin?.script || P2TR_SCRIPT], [OPRET_SCRIPT, mint.payout?.script || P2TR_SCRIPT, mint.back?.script || P2TR_SCRIPT, ...Array(nMint).fill(P2TR_SCRIPT), P2TR_SCRIPT])
+        // a token-gift claim: the launchpad's gift coin(s) in, each one's payout back to it, the seal (first NFT + token),
+        // the price, the other NFTs, change (combined: two of the wallet's coins, one coin and payout per NFT)
+        const gift = mint?.gift || null, gc = Array.isArray(gift?.coins) ? gift.coins : null;
+        const vb = gc ? txVbytes([P2TR_SCRIPT, P2TR_SCRIPT, ...gc.map((c) => c.script || P2TR_SCRIPT)], [OPRET_SCRIPT, ...gc.map((c) => c.script || P2TR_SCRIPT), P2TR_SCRIPT, gift.price?.script || P2TR_SCRIPT, ...Array(Math.max(0, nMint - 1)).fill(P2TR_SCRIPT), P2TR_SCRIPT])
+          : gift ? txVbytes([P2TR_SCRIPT, gift.coin?.script || P2TR_SCRIPT], [OPRET_SCRIPT, gift.back?.script || P2TR_SCRIPT, P2TR_SCRIPT, gift.price?.script || P2TR_SCRIPT, ...Array(Math.max(0, nMint - 1)).fill(P2TR_SCRIPT), P2TR_SCRIPT])
+          : mint ? txVbytes([P2TR_SCRIPT, mint.coin?.script || P2TR_SCRIPT], [OPRET_SCRIPT, mint.payout?.script || P2TR_SCRIPT, mint.back?.script || P2TR_SCRIPT, ...Array(nMint).fill(P2TR_SCRIPT), P2TR_SCRIPT])
           : m === 'rgbInstantBuy' ? instantBuyVbytes(1, true, P2TR_SCRIPT, P.listing?.royalty?.script || '') : instantMoveVbytes(1);
         const fee = Math.ceil(rate * vb);
         // a collection's royalty (2.32.17): out of the price, to the collection (the buyer's wallet pays its output)
         const royalty = m === 'rgbInstantBuy' ? P.listing?.royalty : m === 'rgbInstantList' ? P.royalty : null;
         if (royalty) base.royalty = { sats: Number(royalty.sats), address: royalty.address || '' };
-        const seal = mint ? (Number(mint.sealSats) || INSTANT_SEAL_SATS) * nMint : INSTANT_SEAL_SATS;
-        if (m === 'rgbInstantBuy') return { ...base, fee, rate, vb, seal, topUp: topUpFor(r, base.price + fee + seal) };
+        // a gift claim also pays the launchpad each gift coin's payout over its own sats (the wallet refuses more than
+        // the offer shows): its own row, and part of "You pay"
+        const giftSats = giftSatsOf(gift);
+        const seal = mint ? (Number(gift?.sealSats || mint.sealSats) || INSTANT_SEAL_SATS) * nMint : INSTANT_SEAL_SATS;
+        if (m === 'rgbInstantBuy') return { ...base, fee, rate, vb, seal, ...(gift ? { gift: giftSats } : {}), topUp: topUpFor(r, base.price + fee + seal + giftSats) };
         if (m === 'rgbInstantList') {
           if (!asset) throw new Error('You don\'t hold this token in RGB.');
           // asked again for a listing whose tokens are moving (Finish listing): no new transaction, just the signing

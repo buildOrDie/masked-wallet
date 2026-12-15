@@ -232,8 +232,9 @@ export class ApproveView extends View {
     const hero = b ? `<p class="hero-bal center">${esc(b.shown)}</p>` : '<p class="hero-bal center">…</p>';
     const rows = !b ? '' : buying
       ? (b.n ? rowKV('Listings', `${b.n} <span class="muted small">${b.lo === b.hi ? `${unitTxt(b.lo)} sats each` : `${unitTxt(b.lo)} to ${unitTxt(b.hi)} sats each`}</span>`) : '')
-        + rowKV('You pay', `<b>${sats(b.price + (b.fee || 0))}</b>`) + rowKV('Price', sats(b.price))
+        + rowKV('You pay', `<b>${sats(b.price + (b.fee || 0) + (b.gift || 0))}</b>`) + rowKV('Price', sats(b.price))
         + (b.royalty?.sats ? rowKV('Of which royalty', `${sats(b.royalty.sats)} <span class="muted small">${royPct(b.royalty.sats, b.price)} to the collection, in the same transaction</span>`) : '') + (b.fee != null ? rowKV('Network fee', b.vb ? `${sats(b.fee)} <span class="muted small">${esc(String(b.rate))} sat/vB × ~${b.vb} vB</span>` : sats(b.fee)) : '')
+        + (b.gift != null ? rowKV('Token gift', `${sats(b.gift)} <span class="muted small">to the launchpad, with the gift coins</span>`) : '')
         + (b.seal ? rowKV('Comes back with the tokens', `${sats(b.seal)} <span class="muted small">on your token output</span>`) : '')
       : rowKV('You get', `<b>${sats(b.price)}</b>`) + rowKV('Network fee', 'paid by the buyer');
     const next = {

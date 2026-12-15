@@ -3,6 +3,7 @@ import { nftPicLoaded } from './views/RgbViews.mjs';
 // User input: one listener per event type on the document, routed by data attributes (data-go, data-set,
 // data-tok, …) and by button id. Each handler changes state through the app's services and re-renders.
 import { copyText } from './copy.mjs';
+import { walletLog } from '../app/WalletLog.mjs';
 import { setLang, tr, trHtml } from '../i18n/translate.mjs';
 import * as sp from '../crypto/sp-core.mjs';
 import { fromHex } from '../core/bytes.mjs';
@@ -161,6 +162,11 @@ export class Controller {
     // the open-source note on Home: gone once tapped (Follow still opens X: a link's click isn't cancelled here)
     if (d.devOk !== undefined) { try { localStorage.setItem('masked.dev-hint', '1'); } catch { /* */ } setTimeout(() => this.render(), 0); return true; }
     if (d.lang) { setLang(d.lang); try { localStorage.setItem('masked.lang-hint', '1'); } catch { /* */ } this.render(); return true; }
+    if (d.wlog) {
+      if (d.wlog === 'copy') this.toast((await copyText(walletLog.text())) ? 'Copied' : 'Copy failed — select and copy manually');
+      else { walletLog.clear(); this.render(); }
+      return true;
+    }
     if (d.copy != null) {
       this.toast((await copyText(d.copy)) ? 'Copied' : 'Copy failed — select and copy manually');
       return true;

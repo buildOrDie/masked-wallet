@@ -125,12 +125,38 @@ export function swapParams(method, p) {
       ...(m.gift && typeof m.gift === 'object' ? { gift: {
         assetId: str(m.gift.assetId, 120, 'gift.assetId'),
         perNft: String(m.gift.perNft),
-        consignment: str(m.gift.consignment, 4_000_000, 'gift.consignment'),
-        claimPsbt: str(m.gift.claimPsbt, 200_000, 'gift.claimPsbt'),
+        // a combined gift claim: several per-NFT coins (2 to 10), each with its template and consignment
+        ...(Array.isArray(m.gift.coins) ? {
+          combined: true,
+          coins: (m.gift.coins.length < 2 || m.gift.coins.length > 10 ? (() => { throw err(4000, 'gift.coins: 2 to 10 coins.'); })() : m.gift.coins).map((c, i) => ({
+            outpoint: str(c?.outpoint, 80, `gift.coins[${i}].outpoint`), sats: Number(c?.sats), script: str(c?.script, 200, `gift.coins[${i}].script`),
+            claimPsbt: str(c?.claimPsbt, 200_000, `gift.coins[${i}].claimPsbt`), consignment: str(c?.consignment, 4_000_000, `gift.coins[${i}].consignment`),
+            salePriceSats: Number(c?.salePriceSats),
+          })),
+        } : {
+          consignment: str(m.gift.consignment, 4_000_000, 'gift.consignment'),
+          claimPsbt: str(m.gift.claimPsbt, 200_000, 'gift.claimPsbt'),
+          coin: { outpoint: String(m.gift.coin?.outpoint || ''), sats: Number(m.gift.coin?.sats), script: str(m.gift.coin?.script, 200, 'gift.coin.script') },
+          back: { script: str(m.gift.back?.script, 200, 'gift.back.script'), sats: Number(m.gift.back?.sats) },
+          salePriceSats: Number(m.gift.salePriceSats),
+        }),
         sealVout: Number(m.gift.sealVout), sealSats: Number(m.gift.sealSats),
-        coin: { outpoint: String(m.gift.coin?.outpoint || ''), sats: Number(m.gift.coin?.sats), script: str(m.gift.coin?.script, 200, 'gift.coin.script') },
-        back: { script: str(m.gift.back?.script, 200, 'gift.back.script'), sats: Number(m.gift.back?.sats) },
         price: { script: str(m.gift.price?.script, 200, 'gift.price.script'), sats: Number(m.gift.price?.sats) },
+        // batch: the token amount on the first NFT's output (units = perNft * NFTs), and all the NFTs this claim mints
+        units: String(m.gift.units ?? m.gift.perNft),
+        ...(Array.isArray(m.gift.nfts) && m.gift.nfts.length ? {
+          nfts: (m.gift.nfts.length > 10 ? (() => { throw err(4000, 'gift.nfts: 10 NFTs at most.'); })() : m.gift.nfts).map((x, i) => {
+            const xr = o(x?.recipe, `gift.nfts[${i}].recipe`), xm = o(x?.media, `gift.nfts[${i}].media`);
+            const xa = Array.isArray(x.attachments) ? x.attachments : [];
+            if (xa.length > 20) throw err(4000, 'gift.nfts: too many files.');
+            return {
+              recipe: { ticker: str(xr.ticker, 8, 'recipe.ticker'), name: str(xr.name, 60, 'recipe.name'), details: xr.details == null ? null : String(xr.details).slice(0, 255), precision: 0, ...(xr.preview === true ? { preview: true } : {}) },
+              media: { mime: str(xm.mime, 40, 'media.mime'), data: str(xm.data, 3_000_000, 'media.data') },
+              attachments: xa.map((y) => ({ mime: str(y?.mime, 60, 'attachment.mime'), data: str(y?.data, 3_000_000, 'attachment.data') })),
+              sealVout: Number(x.sealVout),
+            };
+          }),
+        } : {}),
       } } : {}),
     } };
     // a batch mint (2.32.2): each NFT's recipe and files, and its output

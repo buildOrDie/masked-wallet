@@ -11,7 +11,7 @@ index 884d686..e2896b5 100644
  rgb-strict-encoding = { version = "=1.0.5", default-features = false, features = [
      "bitcoin",
 diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
-index 51b6efd..642d6df 100644
+index 51b6efd..5baa453 100644
 --- a/bindings/wasm/src/lib.rs
 +++ b/bindings/wasm/src/lib.rs
 @@ -77,6 +77,27 @@ pub fn init() {
@@ -258,7 +258,7 @@ index 51b6efd..642d6df 100644
      #[wasm_bindgen(js_name = "getAddress")]
      pub fn get_address(&self) -> Result<String, JsValue> {
          self.inner
-@@ -635,6 +858,447 @@ impl WasmWallet {
+@@ -635,6 +858,492 @@ impl WasmWallet {
          to_js(&result)
      }
  
@@ -365,31 +365,6 @@ index 51b6efd..642d6df 100644
 +        let list: Vec<String> = serde_wasm_bindgen::from_value(ids_js).map_err(|e| JsValue::from_str(&format!("Invalid recipient IDs: {e}")))?;
 +        self.inner.borrow_mut().set_presigned_receives(list);
 +        Ok(())
-+    }
-+
-+    /// MASKED: recover a secondary-market Instant purchase whose receive record was lost (a cleared or new
-+    /// browser profile, or the buy window closed before the transfer was saved). The asset is already on this
-+    /// wallet's output `vout` of `txid`; `script_hex` is that output's scriptPubKey (from the purchase TX),
-+    /// `consignment` the transfer the market still serves for it (soldByTx), `transfer_server` any RGB transfer
-+    /// server URL (not contacted). Stages the receive; add the NFT's files with `addMediaFile` first, then the
-+    /// next `refresh` validates and assigns it. Returns the recipient ID. Errors unless the wallet owns the output.
-+    #[wasm_bindgen(js_name = "recoverWitnessPurchase")]
-+    #[allow(clippy::too_many_arguments)]
-+    pub async fn recover_witness_purchase(
-+        &self,
-+        online_js: JsValue,
-+        txid: String,
-+        vout: u32,
-+        script_hex: String,
-+        transfer_server: String,
-+        consignment: Vec<u8>,
-+    ) -> Result<String, JsValue> {
-+        let online = js_to_online_opt(online_js)?;
-+        let mut wallet = self.inner.borrow_mut();
-+        wallet
-+            .recover_witness_purchase(online, txid, vout, script_hex, transfer_server, consignment)
-+            .await
-+            .map_err(|e| JsValue::from_str(&e.to_string()))
 +    }
 +
 +    /// Transactions this wallet made itself (listing and lot moves, `["txid"]`) whose outputs may be spent or listed
@@ -595,6 +570,33 @@ index 51b6efd..642d6df 100644
 +        to_js(&res)
 +    }
 +
++    /// MASKED: a launchpad gift coin's template (exactly `amount` of `assetId` on `outpoint`, its sats back to
++    /// `payoutScript` plus 1 sat), never signed: the coin is only spent by a claim checked and signed whole with
++    /// `cosignClaimAll`. Returns `{ psbt (unsigned template), consignment, templateTxid, sellerOutpoint, sellerSats }`.
++    #[wasm_bindgen(js_name = "presignGiftCoin")]
++    pub async fn presign_gift_coin(&self, online_js: JsValue, asset_id: &str, amount: u64, outpoint: &str, payout_script: &str, min_confirmations: u8) -> Result<JsValue, JsValue> {
++        let online: Online = serde_wasm_bindgen::from_value(online_js).map_err(|e| JsValue::from_str(&format!("Invalid Online object: {e}")))?;
++        let mut wallet = self.inner.borrow_mut();
++        let res = wallet
++            .presign_gift_coin(online, asset_id.to_string(), amount, outpoint.to_string(), payout_script.to_string(), min_confirmations)
++            .await
++            .map_err(|e| JsValue::from_str(&e.to_string()))?;
++        to_js(&res)
++    }
++
++    /// MASKED: the launchpad signs a gift claim: `templates` its gift coins' unsigned templates in the claim's order,
++    /// `partialTx` the claimer's signed transaction (hex, the coins' inputs empty), `prevouts` the claimer's inputs'
++    /// previous outputs `[{ outpoint, sats, script }]` from the chain. Checked, then every coin signed SIGHASH_ALL
++    /// for this transaction only: `{ txid, tx }`.
++    #[wasm_bindgen(js_name = "cosignClaimAll")]
++    pub fn cosign_claim_all(&self, templates_js: JsValue, partial_tx: &str, prevouts_js: JsValue) -> Result<JsValue, JsValue> {
++        let templates: Vec<String> = serde_wasm_bindgen::from_value(templates_js).map_err(|e| JsValue::from_str(&format!("Invalid templates: {e}")))?;
++        let prevouts = serde_wasm_bindgen::from_value(prevouts_js).map_err(|e| JsValue::from_str(&format!("Invalid prevouts: {e}")))?;
++        let wallet = self.inner.borrow();
++        let r = wallet.cosign_claim_all(templates, partial_tx, prevouts).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        to_js(&r)
++    }
++
 +    /// Drop a colouring that will never be broadcast (its delivery failed), so its tokens stay spendable.
 +    #[wasm_bindgen(js_name = "abandonColoring")]
 +    pub fn abandon_coloring(&self, txid: &str) -> Result<(), JsValue> {
@@ -685,6 +687,49 @@ index 51b6efd..642d6df 100644
 +        rgb_lib_wasm::wallet::rust_only::check_presigned_combined_final(templates, final_tx, seal_script).map_err(|e| JsValue::from_str(&e.to_string()))
 +    }
 +
++    /// MASKED gift claim: several of a launchpad's co-signed token coins (2 to 10, the escrow's signatures withheld)
++    /// onto one seal, in one transaction. As `presignedCombinedBuy`, with `outputs` `[{ script, sats }]` appended
++    /// after the payouts in order (the price, the extra NFTs' seals, the change). Returns `{ psbt, consignment, txid }`.
++    #[wasm_bindgen(js_name = "presignedCombinedClaim")]
++    pub fn presigned_combined_claim(templates_js: JsValue, consignments_js: JsValue, inputs_js: JsValue, seal_script: &str, outputs_js: JsValue, seller_txs_js: JsValue) -> Result<JsValue, JsValue> {
++        let templates: Vec<String> = serde_wasm_bindgen::from_value(templates_js).map_err(|e| JsValue::from_str(&format!("Invalid templates: {e}")))?;
++        if !js_sys::Array::is_array(&consignments_js) {
++            return Err(JsValue::from_str("Invalid consignments: expected an array"));
++        }
++        let consignments: Vec<Vec<u8>> = js_sys::Array::from(&consignments_js).iter().map(|v| js_sys::Uint8Array::new(&v).to_vec()).collect();
++        let inputs = serde_wasm_bindgen::from_value(inputs_js).map_err(|e| JsValue::from_str(&format!("Invalid inputs: {e}")))?;
++        let outputs = if outputs_js.is_null() || outputs_js.is_undefined() { vec![] } else { serde_wasm_bindgen::from_value(outputs_js).map_err(|e| JsValue::from_str(&format!("Invalid outputs: {e}")))? };
++        let seller_txs: Vec<Option<String>> = if seller_txs_js.is_null() || seller_txs_js.is_undefined() { vec![None; templates.len()] } else { serde_wasm_bindgen::from_value(seller_txs_js).map_err(|e| JsValue::from_str(&format!("Invalid sellerTxs: {e}")))? };
++        let res = rgb_lib_wasm::wallet::rust_only::presigned_combined_claim(templates, consignments, inputs, seal_script.to_string(), outputs, seller_txs).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        let out = js_sys::Object::new();
++        js_sys::Reflect::set(&out, &JsValue::from_str("psbt"), &JsValue::from_str(&res.psbt))?;
++        js_sys::Reflect::set(&out, &JsValue::from_str("consignment"), &js_sys::Uint8Array::from(&res.consignment[..]).into())?;
++        js_sys::Reflect::set(&out, &JsValue::from_str("txid"), &JsValue::from_str(&res.txid))?;
++        Ok(out.into())
++    }
++
++    /// The claimer's check of its combined claim, every escrow input still unsigned. Returns the txid.
++    #[wasm_bindgen(js_name = "checkCosignedCombinedPartial")]
++    pub fn check_cosigned_combined_partial(templates_js: JsValue, partial_tx: &str, seal_script: &str) -> Result<String, JsValue> {
++        let templates: Vec<String> = serde_wasm_bindgen::from_value(templates_js).map_err(|e| JsValue::from_str(&format!("Invalid templates: {e}")))?;
++        rgb_lib_wasm::wallet::rust_only::check_cosigned_combined_partial(templates, partial_tx, seal_script).map_err(|e| JsValue::from_str(&e.to_string()))
++    }
++
++    /// The escrow adds its signatures to a combined claim (its signed templates, in the claim's order) and checks it:
++    /// `{ txid, tx }`.
++    #[wasm_bindgen(js_name = "cosignPresignedCombined")]
++    pub fn cosign_presigned_combined(templates_js: JsValue, partial_tx: &str) -> Result<JsValue, JsValue> {
++        let templates: Vec<String> = serde_wasm_bindgen::from_value(templates_js).map_err(|e| JsValue::from_str(&format!("Invalid templates: {e}")))?;
++        let r = rgb_lib_wasm::wallet::rust_only::cosign_presigned_combined(templates, partial_tx).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        to_js(&r)
++    }
++
++    /// The claimer's transaction of a combined claim of `n` coins, hex: every input signed but the escrow's.
++    #[wasm_bindgen(js_name = "psbtExtractHexCosignedCombined")]
++    pub fn psbt_extract_hex_cosigned_combined(psbt: &str, n: usize) -> Result<String, JsValue> {
++        rgb_lib_wasm::wallet::rust_only::psbt_extract_hex_cosigned_combined(psbt, n).map_err(|e| JsValue::from_str(&e.to_string()))
++    }
++
 +    /// The most listings one combined buy takes.
 +    #[wasm_bindgen(js_name = "presignedCombinedMax")]
 +    pub fn presigned_combined_max() -> usize {
@@ -706,7 +751,7 @@ index 51b6efd..642d6df 100644
      /// Send RGB assets (end): broadcast a signed PSBT. Returns an OperationResult JS object.
      #[wasm_bindgen(js_name = "sendEnd")]
      pub async fn send_end(
-@@ -763,6 +1427,56 @@ impl WasmWallet {
+@@ -763,6 +1472,56 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -763,7 +808,7 @@ index 51b6efd..642d6df 100644
      /// Drain all wallet funds (end): broadcast a signed PSBT. Returns the txid string.
      #[wasm_bindgen(js_name = "drainToEnd")]
      pub async fn drain_to_end(
-@@ -1074,6 +1788,22 @@ impl WasmWallet {
+@@ -1074,6 +1833,22 @@ impl WasmWallet {
              .map_err(|e| JsValue::from_str(&e.to_string()))
      }
  
@@ -786,7 +831,7 @@ index 51b6efd..642d6df 100644
      /// Check if the wallet needs a backup. Returns true if modified since last backup.
      #[wasm_bindgen(js_name = "backupInfo")]
      pub fn backup_info(&self) -> Result<bool, JsValue> {
-@@ -1217,7 +1947,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
+@@ -1217,7 +1992,8 @@ pub async fn check_proxy_url(proxy_url: &str) -> Result<(), JsValue> {
  /// Works before the witness transaction is broadcast. Takes the raw consignment
  /// bytes (strict-encoded, not base64), the witness transaction ID, and the Bitcoin network.
  ///
@@ -796,7 +841,7 @@ index 51b6efd..642d6df 100644
  #[wasm_bindgen(js_name = "validateConsignmentOffchain")]
  pub fn validate_consignment_offchain(
      consignment_bytes: &[u8],
-@@ -1235,3 +1966,52 @@ pub fn validate_consignment_offchain(
+@@ -1235,3 +2011,52 @@ pub fn validate_consignment_offchain(
      .map_err(|e| JsValue::from_str(&e.to_string()))?;
      to_js(&result)
  }
@@ -1812,7 +1857,7 @@ index c5c45b2..d793073 100644
  pub(crate) mod offline;
  #[cfg(feature = "esplora")]
 diff --git a/src/wallet/offline.rs b/src/wallet/offline.rs
-index a3a9f46..f7f57bc 100644
+index a3a9f46..5011665 100644
 --- a/src/wallet/offline.rs
 +++ b/src/wallet/offline.rs
 @@ -37,7 +37,13 @@ pub(crate) const CONFIRMATION_MARGIN_SECS: u32 = 86400;
@@ -2644,118 +2689,7 @@ index a3a9f46..f7f57bc 100644
      }
  
      pub(crate) fn sync_if_requested(
-@@ -3841,6 +4539,110 @@ impl Wallet {
-         })
-     }
- 
-+    /// MASKED: recover a secondary-market Instant purchase whose receive record this wallet no longer has
-+    /// (a cleared or new browser profile, or the buy window closed before the transfer was saved). The asset
-+    /// is already on this wallet's output `vout` of `txid` (a witness seal); the market still serves the
-+    /// transfer consignment by txid (soldByTx). Given that consignment, this rebuilds the incoming receive for
-+    /// the owned output and leaves it WaitingCounterparty, so the next `refresh` validates the transfer from
-+    /// scratch and assigns the allocation, exactly as on first arrival. No proxy reservation and no invoice:
-+    /// a pre-signed witness seal is the public output, matched by its script with no blinding.
-+    ///
-+    /// `script_hex` is the scriptPubKey of that output (read from the purchase TX). The wallet must own it,
-+    /// else there is nothing to recover onto and this errors. `transfer_server` is any RGB transfer server URL
-+    /// (never contacted: the consignment is supplied here, so its retrieval is a no-op). The NFT's files, if
-+    /// any, must be added with `addMediaFile` before the following `refresh`. Returns the recipient ID.
-+    pub async fn recover_witness_purchase(
-+        &mut self,
-+        online: Option<Online>,
-+        txid: String,
-+        vout: u32,
-+        script_hex: String,
-+        transfer_server: String,
-+        consignment: Vec<u8>,
-+    ) -> Result<String, Error> {
-+        #[cfg(not(feature = "esplora"))]
-+        {
-+            let _ = (online, txid, vout, script_hex, transfer_server, consignment);
-+            Err(Error::Offline)
-+        }
-+        #[cfg(feature = "esplora")]
-+        {
-+            let online = online.ok_or(Error::OnlineNeeded)?;
-+            self.check_online(online)?;
-+            if consignment.is_empty() {
-+                return Err(Error::Internal { details: s!("the transfer consignment is empty") });
-+            }
-+
-+            // the owned output's script: it must be this wallet's, or there is nothing to recover onto
-+            let script = ScriptBuf::from_hex(&script_hex)
-+                .map_err(|_| Error::Internal { details: s!("the output script is not valid hex") })?;
-+            if !self.bdk_wallet.is_mine(script.clone()) {
-+                return Err(Error::Internal { details: s!("that output is not this wallet's: nothing to recover onto") });
-+            }
-+
-+            // the pre-signed witness seal is the public output; its recipient ID is the script, no blinding
-+            let network: ChainNet = self.bitcoin_network().into();
-+            let beneficiary = XChainNet::with(network, beneficiary_from_script_buf(script.clone()));
-+            let recipient_id = beneficiary.to_string();
-+            debug!(self.logger, "Recovering purchase to recipient ID: {recipient_id}");
-+
-+            // make sure the purchase TX and its output are known to the wallet before relying on them
-+            let outpoint = Outpoint { txid: txid.clone(), vout };
-+            self.sync_db_txos(false).await?;
-+            if self.database.get_txo(&outpoint)?.is_none() {
-+                return Err(Error::Internal {
-+                    details: s!("that output isn't on-chain for this wallet yet: refresh, then try again"),
-+                });
-+            }
-+
-+            // a per-operation key is created for the record's shape; a pre-signed receive matches its seal
-+            // without the blinding derived from it, so this key is never used to decrypt anything
-+            let recipient_sk = crate::encryption::gen_ed25519();
-+            let recipient_vk = recipient_sk.verifying_key();
-+            let created_at = now().unix_timestamp();
-+            let data = ReceiveDataInternal {
-+                asset_id: None,
-+                detected_assignment: Assignment::Any,
-+                invoice_string: String::new(),
-+                recipient_id: recipient_id.clone(),
-+                endpoints: vec![transfer_server.clone()],
-+                created_at,
-+                expiration_timestamp: created_at + 86_400,
-+                recipient_type_full: RecipientTypeFull::Witness { vout: None },
-+                blind_seal: None,
-+                script_pubkey: Some(script),
-+                operation_secret_key: recipient_sk.to_bytes().to_vec(),
-+                recipient_pubkey: recipient_vk.to_bytes().to_vec(),
-+                encryption: Encryption::Required,
-+                retention_deadline: None,
-+            };
-+            self.store_receive_transfer(&data, 1)?;
-+
-+            // hand the refresh the consignment from here instead of a proxy (as reopen_presigned_receive does
-+            // for a refused purchase), and mark the receive pre-signed so its seal matches without a blinding
-+            self.presigned_receives.insert(recipient_id.clone());
-+            self.received_consignments.insert(recipient_id.clone(), consignment.clone());
-+            self.received_consignment_meta.insert(
-+                recipient_id.clone(),
-+                ReceivedConsignmentMeta {
-+                    proxy_url: Some(transfer_server.clone()),
-+                    transfer_id: Some(recipient_id.clone()),
-+                    sender_transport_endpoint: transfer_server,
-+                    // no sender is reachable; a dummy valid key keeps the shared-secret step from erroring,
-+                    // its result discarded because the pre-signed seal is matched by script
-+                    sender_pubkey: hex::encode(crate::encryption::gen_ed25519().verifying_key().to_bytes()),
-+                    consignment_hash: hex::encode(<[u8; 32]>::from(Sha256::digest(&consignment))),
-+                    batch: false,
-+                },
-+            );
-+
-+            self.update_backup_info(false)?;
-+            self.flush().await?;
-+            info!(self.logger, "Purchase recovery staged; the next refresh validates and assigns it");
-+            Ok(recipient_id)
-+        }
-+    }
-+
-     pub(crate) fn _get_new_address(&mut self, keychain: KeychainKind) -> Result<BdkAddress, Error> {
-         if self.wallet_data.reuse_addresses {
-             let index = self
-@@ -3877,6 +4679,17 @@ impl Wallet {
+@@ -3877,6 +4575,17 @@ impl Wallet {
          Ok(address.to_string())
      }
  
@@ -2773,7 +2707,7 @@ index a3a9f46..f7f57bc 100644
      /// Rotate the pinned address for the given keychain.
      ///
      /// Only meaningful when `reuse_addresses` is `true`. Increments the pinned derivation
-@@ -4019,6 +4832,7 @@ impl Wallet {
+@@ -4019,6 +4728,7 @@ impl Wallet {
              bdk_changeset: self.bdk_database.get_data().clone(),
              transfer_artifacts: self.transfer_artifacts.clone(),
              received_consignments: self.received_consignments.clone(),
@@ -2781,7 +2715,7 @@ index a3a9f46..f7f57bc 100644
              received_consignment_meta: self.received_consignment_meta.clone(),
              received_signed_txs: self.received_signed_txs.clone(),
              received_mints: self.received_mints.clone(),
-@@ -4116,6 +4930,7 @@ impl Wallet {
+@@ -4116,6 +4826,7 @@ impl Wallet {
  
          // Restore received consignments
          self.received_consignments = snapshot.received_consignments;
@@ -2789,7 +2723,7 @@ index a3a9f46..f7f57bc 100644
          self.received_consignment_meta = snapshot.received_consignment_meta;
          self.received_signed_txs = snapshot.received_signed_txs;
          self.received_mints = snapshot.received_mints;
-@@ -4125,7 +4940,11 @@ impl Wallet {
+@@ -4125,7 +4836,11 @@ impl Wallet {
  
          *self.rgb_stock.borrow_mut() = Some(stock);
  
@@ -2802,7 +2736,7 @@ index a3a9f46..f7f57bc 100644
      }
  }
  
-@@ -4203,6 +5022,7 @@ pub(crate) mod address_reuse_tests {
+@@ -4203,6 +4918,7 @@ pub(crate) mod address_reuse_tests {
              transfer_artifacts: HashMap::new(),
              #[cfg(feature = "esplora")]
              received_consignments: HashMap::new(),
@@ -2810,7 +2744,7 @@ index a3a9f46..f7f57bc 100644
              #[cfg(feature = "esplora")]
              received_consignment_meta: HashMap::new(),
              #[cfg(feature = "esplora")]
-@@ -4215,6 +5035,19 @@ pub(crate) mod address_reuse_tests {
+@@ -4215,6 +4931,19 @@ pub(crate) mod address_reuse_tests {
              rgb_stock: std::rc::Rc::new(std::cell::RefCell::new(None)),
              vss_client: None,
              last_vss_backup_error: std::cell::RefCell::new(None),
@@ -2830,7 +2764,7 @@ index a3a9f46..f7f57bc 100644
          }
      }
  
-@@ -4271,6 +5104,125 @@ pub(crate) mod address_reuse_tests {
+@@ -4271,6 +5000,125 @@ pub(crate) mod address_reuse_tests {
      }
  }
  
@@ -2957,7 +2891,7 @@ index a3a9f46..f7f57bc 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..a509897 100644
+index ca96b4a..72dc90f 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -4505,7 +4439,7 @@ index ca96b4a..a509897 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -12074,3 +13033,1458 @@ mod bfa_tests {
+@@ -12074,3 +13033,1707 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }
@@ -5292,14 +5226,48 @@ index ca96b4a..a509897 100644
 +        price_sats: u64,
 +        min_confirmations: u8,
 +    ) -> Result<PresignedSale, Error> {
++        if price_sats < 1000 {
++            return Err(Error::Internal { details: s!("the price must be at least 1,000 sats") });
++        }
++        self.presign_template(online, asset_id, amount, outpoint, payout_script, price_sats, min_confirmations, true).await
++    }
++
++    /// MASKED: a launchpad's gift coin: the same template as [`Self::presign_sale`] (exactly `amount` of `asset_id`
++    /// on `outpoint`, the coin's sats back to `payout_script` plus 1 sat), but never signed. A gift coin is only ever
++    /// spent by a claim this wallet checks and signs whole ([`Self::cosign_claim_all`], SIGHASH_ALL), so no signature
++    /// of it exists that another transaction could reuse.
++    pub async fn presign_gift_coin(
++        &mut self,
++        online: Online,
++        asset_id: String,
++        amount: u64,
++        outpoint: String,
++        payout_script: String,
++        min_confirmations: u8,
++    ) -> Result<PresignedSale, Error> {
++        self.presign_template(online, asset_id, amount, outpoint, payout_script, 1, min_confirmations, false).await
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    async fn presign_template(
++        &mut self,
++        online: Online,
++        asset_id: String,
++        amount: u64,
++        outpoint: String,
++        payout_script: String,
++        price_sats: u64,
++        min_confirmations: u8,
++        sign: bool,
++    ) -> Result<PresignedSale, Error> {
 +        use bdk_wallet::bitcoin::{Amount, Sequence, TxIn, Witness, absolute::LockTime, transaction::Version};
 +        use bdk_wallet::bitcoin::{psbt::PsbtSighashType, sighash::TapSighashType};
 +        info!(self.logger, "Pre-signing a listing of {asset_id}...");
 +        if amount == 0 {
 +            return Err(Error::InvalidAmountZero);
 +        }
-+        if price_sats < 330 {
-+            return Err(Error::Internal { details: s!("the price must be at least 330 sats") });
++        if price_sats == 0 {
++            return Err(Error::Internal { details: s!("the payout must be more than the output") });
 +        }
 +        let op = parse_db_outpoint(&outpoint)?;
 +        let payout = ScriptBuf::from_hex(payout_script.trim())
@@ -5416,7 +5384,17 @@ index ca96b4a..a509897 100644
 +            return Err(Error::Internal { details: s!("the listing transaction changed while colouring") });
 +        }
 +
-+        self.sign_presigned_template(&mut psbt, prev.txout.clone())?;
++        if sign {
++            self.sign_presigned_template(&mut psbt, prev.txout.clone())?;
++        } else {
++            // the template as a co-signed claim gives it: input 0 a bare placeholder, the coin's amount and script
++            if !prev.txout.script_pubkey.is_p2tr() {
++                return Err(Error::Internal { details: s!("that output isn't a taproot output: move the tokens to a new output of this wallet first") });
++            }
++            psbt.inputs[0] = Default::default();
++            psbt.inputs[PRESIGNED_SELLER_INDEX] = Default::default();
++            psbt.inputs[PRESIGNED_SELLER_INDEX].witness_utxo = Some(prev.txout.clone());
++        }
 +        self.reserved_outpoints.insert(op.clone());
 +        info!(self.logger, "Pre-signed listing ready");
 +        Ok(PresignedSale { psbt: psbt.to_string(), consignment, template_txid, seller_outpoint: op.to_string(), seller_sats })
@@ -5441,6 +5419,94 @@ index ca96b4a..a509897 100644
 +            return Err(Error::Internal { details: s!("the wallet could not sign its output") });
 +        }
 +        Ok(())
++    }
++
++    /// MASKED: the launchpad's side of a gift claim. `templates` are its gift coins' unsigned templates in the claim's
++    /// order (one: the single-coin layout, the coin at input 1; several: the combined layout), `partial_tx` the
++    /// claimer's signed transaction with every coin input empty, `prevouts` the claimer's inputs' previous outputs
++    /// `{ outpoint, sats, script }` (from the chain, not from the claimer). The claim is checked exactly as the claimer
++    /// checked it (every coin at its input with its payout, the seal at output 2, one commitment at output 0), then
++    /// each coin is signed with SIGHASH_DEFAULT over this whole transaction: the signature is good for this
++    /// transaction only, so nobody can replay it into another one that keeps the tokens and drops the price.
++    pub fn cosign_claim_all(&self, templates: Vec<String>, partial_tx: &str, prevouts: Vec<crate::wallet::rust_only::SwapInput>) -> Result<crate::wallet::rust_only::CosignedTx, Error> {
++        use crate::wallet::rust_only::{COMBINED_MAX, CosignedTx, check_cosigned_combined_partial, check_cosigned_partial, combined_seller_index};
++        use bdk_wallet::bitcoin::{Amount, Witness, key::XOnlyPublicKey, secp256k1::{Message, Secp256k1, schnorr}, sighash::{Prevouts, SighashCache, TapSighashType}};
++        let bad = |m: &str| Error::Internal { details: format!("gift claim: {m}") };
++        let n = templates.len();
++        if n == 0 || n > COMBINED_MAX {
++            return Err(bad("one to ten gift coins"));
++        }
++        let bytes = <Vec<u8> as bdk_wallet::bitcoin::hex::FromHex>::from_hex(partial_tx.trim()).map_err(|_| bad("bad transaction hex"))?;
++        let tx: BdkTransaction = bdk_wallet::bitcoin::consensus::deserialize(&bytes).map_err(|_| bad("bad transaction"))?;
++        if tx.output.len() < 3 {
++            return Err(bad("the transaction does not follow the claim's layout"));
++        }
++        let seal = tx.output[PRESIGNED_SEAL_VOUT as usize].script_pubkey.to_hex_string();
++        let txid = if n == 1 { check_cosigned_partial(&templates[0], partial_tx, &seal)? } else { check_cosigned_combined_partial(templates.clone(), partial_tx, &seal)? };
++        let slots: Vec<usize> = if n == 1 { vec![PRESIGNED_SELLER_INDEX] } else { (0..n).map(combined_seller_index).collect() };
++
++        let mut unsigned = tx.clone();
++        for i in unsigned.input.iter_mut() {
++            i.witness = Witness::new();
++            i.script_sig = ScriptBuf::new();
++        }
++        let mut psbt = Psbt::from_unsigned_tx(unsigned).map_err(|e| bad(&e.to_string()))?;
++        for (i, inp) in tx.input.iter().enumerate() {
++            if let Some(k) = slots.iter().position(|&s| s == i) {
++                let t = Psbt::from_str(&templates[k])?;
++                let prev = t.inputs.get(PRESIGNED_SELLER_INDEX).and_then(|x| x.witness_utxo.clone()).ok_or(bad("a gift coin's template has no amount"))?;
++                if !self.bdk_wallet.is_mine(prev.script_pubkey.clone()) {
++                    return Err(bad("a gift coin isn't this wallet's"));
++                }
++                psbt.inputs[i].witness_utxo = Some(prev);
++            } else {
++                if inp.witness.is_empty() && inp.script_sig.is_empty() {
++                    return Err(bad("an input of the claimer is not signed"));
++                }
++                let p = prevouts
++                    .iter()
++                    .find(|p| bdk_wallet::bitcoin::OutPoint::from_str(&p.outpoint).ok() == Some(inp.previous_output))
++                    .ok_or(bad("an input's previous output is missing"))?;
++                let script = ScriptBuf::from_hex(&p.script).map_err(|_| bad("bad previous output script"))?;
++                if self.bdk_wallet.is_mine(script.clone()) {
++                    return Err(bad("the claimer can't pay with this wallet's own output"));
++                }
++                psbt.inputs[i].witness_utxo = Some(TxOut { value: Amount::from_sat(p.sats), script_pubkey: script });
++                psbt.inputs[i].final_script_witness = Some(inp.witness.clone());
++                if !inp.script_sig.is_empty() {
++                    psbt.inputs[i].final_script_sig = Some(inp.script_sig.clone());
++                }
++            }
++        }
++        // a taproot SIGHASH_DEFAULT signature commits to every input's amount and script, so a wrong previous output
++        // only makes the signature invalid: the amounts can be taken as given
++        let sign_options = SignOptions { trust_witness_utxo: true, ..Default::default() };
++        self._sign_psbt(&mut psbt, Some(sign_options))?;
++        for &i in &slots {
++            if psbt.inputs[i].final_script_witness.is_none() {
++                return Err(bad("the wallet could not sign its gift coin"));
++            }
++        }
++        let prevs: Vec<TxOut> = psbt.inputs.iter().map(|x| x.witness_utxo.clone().unwrap_or(TxOut { value: Amount::ZERO, script_pubkey: ScriptBuf::new() })).collect();
++        let signed = psbt.extract_tx_unchecked_fee_rate();
++        if signed.compute_txid() != tx.compute_txid() {
++            return Err(bad("signing changed the transaction"));
++        }
++        // each coin: one key-path signature with the default sighash, valid for this transaction
++        let secp = Secp256k1::verification_only();
++        let mut cache = SighashCache::new(&signed);
++        for &i in &slots {
++            let w = &signed.input[i].witness;
++            let sig = w.nth(0).unwrap_or_default();
++            if w.len() != 1 || sig.len() != 64 {
++                return Err(bad("a gift coin's signature is not SIGHASH_ALL"));
++            }
++            let key = XOnlyPublicKey::from_slice(&prevs[i].script_pubkey.as_bytes()[2..34]).map_err(|_| bad("bad gift coin key"))?;
++            let hash = cache.taproot_key_spend_signature_hash(i, &Prevouts::All(&prevs), TapSighashType::Default).map_err(|e| bad(&e.to_string()))?;
++            let sig = schnorr::Signature::from_slice(sig).map_err(|_| bad("bad signature"))?;
++            secp.verify_schnorr(&sig, &Message::from_digest(hash.to_byte_array()), &key).map_err(|_| bad("a gift coin's signature is not valid"))?;
++        }
++        Ok(CosignedTx { txid, tx: bdk_wallet::bitcoin::consensus::encode::serialize_hex(&signed) })
 +    }
 +
 +    /// MASKED: what keeps this wallet's unspent RGB outputs from being spent: transfers not settled or failed that spend
@@ -5963,9 +6029,126 @@ index ca96b4a..a509897 100644
 +        assert_eq!(done.txid, txid);
 +        assert_eq!(check_presigned_final(&template, &done.tx, &seal).unwrap(), txid);
 +    }
++
++    fn tx_of(hex: &str) -> BdkTransaction {
++        bdk_wallet::bitcoin::consensus::deserialize(&<Vec<u8> as bdk_wallet::bitcoin::hex::FromHex>::from_hex(hex).unwrap()).unwrap()
++    }
++
++    /// Whether input `i`'s key-path signature is valid for `tx` with every input's previous output `prevs`.
++    fn sig_ok(tx: &BdkTransaction, i: usize, prevs: &[TxOut]) -> bool {
++        use bdk_wallet::bitcoin::{key::XOnlyPublicKey, secp256k1::{Message, Secp256k1, schnorr}, sighash::{Prevouts, SighashCache}};
++        let w = tx.input[i].witness.nth(0).unwrap_or_default();
++        let Ok(sig) = schnorr::Signature::from_slice(&w[..64.min(w.len())]) else { return false };
++        let key = XOnlyPublicKey::from_slice(&prevs[i].script_pubkey.as_bytes()[2..34]).unwrap();
++        let ty = if w.len() == 65 { TapSighashType::from_consensus_u8(w[64]).unwrap() } else { TapSighashType::Default };
++        let Ok(hash) = SighashCache::new(tx).taproot_key_spend_signature_hash(i, &Prevouts::All(prevs), ty) else { return false };
++        Secp256k1::verification_only().verify_schnorr(&sig, &Message::from_digest(hash.to_byte_array()), &key).is_ok()
++    }
++
++    /// A gift claim with real wallets: the escrow's gift coin template is never signed; the claimer signs its part,
++    /// then the escrow checks the claim and signs the coin SIGHASH_ALL, a signature good for this transaction only.
++    #[test]
++    fn escrow_signs_a_gift_claim_whole() {
++        use crate::wallet::rust_only::{SwapInput, SwapOutput, check_cosigned_partial, presigned_buy_psbt, psbt_extract_hex_cosigned};
++        let mut escrow = make_test_wallet_with_keys(crate::keys::generate_keys(BitcoinNetwork::Regtest), false);
++        let coin_prev = funding(escrow._get_new_address(KeychainKind::External).unwrap().script_pubkey(), 1_000, 0xab);
++        let template = template_from(&mut escrow, &coin_prev).to_string();
++        let mut claimer = make_test_wallet_with_keys(crate::keys::generate_keys(BitcoinNetwork::Regtest), false);
++        let pay = funding(claimer._get_new_address(KeychainKind::Internal).unwrap().script_pubkey(), 30_000, 0xcd);
++        let seal = claimer._get_new_address(KeychainKind::External).unwrap().script_pubkey().to_hex_string();
++        let input = SwapInput { outpoint: format!("{}:1", pay.compute_txid()), sats: 30_000, script: pay.output[1].script_pubkey.to_hex_string(), tx: Some(bdk_wallet::bitcoin::consensus::encode::serialize_hex(&pay)) };
++        let price = SwapOutput { script: Some("5120".to_string() + &"44".repeat(32)), sats: 5_000 };
++        let p = presigned_buy_psbt(&template, vec![input.clone()], seal.clone(), Some(price), Some(bdk_wallet::bitcoin::consensus::encode::serialize_hex(&coin_prev))).unwrap();
++        let partial = psbt_extract_hex_cosigned(&claimer.sign_psbt(p, None).unwrap()).unwrap();
++        let txid = check_cosigned_partial(&template, &partial, &seal).unwrap();
++        let prevouts = vec![SwapInput { tx: None, ..input.clone() }];
++
++        let done = escrow.cosign_claim_all(vec![template.clone()], &partial, prevouts.clone()).unwrap();
++        assert_eq!(done.txid, txid, "signatures don't change the txid");
++        let tx = tx_of(&done.tx);
++        let prevs = vec![pay.output[1].clone(), coin_prev.output[1].clone()];
++        assert_eq!(tx.input[1].witness.len(), 1);
++        assert_eq!(tx.input[1].witness.nth(0).unwrap().len(), 64, "SIGHASH_DEFAULT: no sighash byte");
++        assert!(sig_ok(&tx, 1, &prevs), "the coin's signature is valid");
++        assert!(sig_ok(&tx, 0, &prevs), "the claimer's signature is kept");
++        // replayed into a transaction without the price, or with the seal paying someone else: not valid
++        let mut no_price = tx.clone();
++        no_price.output.pop();
++        assert!(!sig_ok(&no_price, 1, &prevs), "dropping the price breaks the escrow's signature");
++        let mut other_seal = tx.clone();
++        other_seal.output[2].script_pubkey = ScriptBuf::from_hex(&("5120".to_string() + &"66".repeat(32))).unwrap();
++        assert!(!sig_ok(&other_seal, 1, &prevs), "moving the seal breaks it too");
++
++        // refusals
++        assert!(escrow.cosign_claim_all(vec![template.clone()], &done.tx, prevouts.clone()).is_err(), "not twice");
++        assert!(escrow.cosign_claim_all(vec![template.clone()], &partial, vec![]).is_err(), "the claimer's previous outputs are needed");
++        let mut unsigned = tx_of(&partial);
++        unsigned.input[0].witness = Witness::new();
++        assert!(escrow.cosign_claim_all(vec![template.clone()], &bdk_wallet::bitcoin::consensus::encode::serialize_hex(&unsigned), prevouts.clone()).is_err(), "the claimer's input must be signed");
++        let other = make_test_wallet_with_keys(crate::keys::generate_keys(BitcoinNetwork::Regtest), false);
++        assert!(other.cosign_claim_all(vec![template.clone()], &partial, prevouts.clone()).unwrap_err().to_string().contains("isn't this wallet's"), "only the coin's own wallet signs");
++        let mut cheap = tx_of(&partial);
++        cheap.output[1].value = Amount::from_sat(1_000);
++        assert!(escrow.cosign_claim_all(vec![template.clone()], &bdk_wallet::bitcoin::consensus::encode::serialize_hex(&cheap), prevouts).is_err(), "the coin's payout can't change");
++    }
++
++    /// Two gift coins in one combined claim, both signed by the escrow in place (inputs 1 and 3).
++    #[test]
++    fn escrow_signs_a_combined_gift_claim_whole() {
++        use crate::wallet::rust_only::{SwapInput, check_cosigned_combined_partial, combined_seller_index, psbt_extract_hex_cosigned_combined};
++        let mut escrow = make_test_wallet_with_keys(crate::keys::generate_keys(BitcoinNetwork::Regtest), false);
++        let c0 = funding(escrow._get_new_address(KeychainKind::External).unwrap().script_pubkey(), 1_000, 0xab);
++        let c1 = funding(escrow._get_new_address(KeychainKind::External).unwrap().script_pubkey(), 1_000, 0xac);
++        let t0 = template_from(&mut escrow, &c0);
++        let t1 = template_from(&mut escrow, &c1);
++        let templates = vec![t0.to_string(), t1.to_string()];
++        let mut claimer = make_test_wallet_with_keys(crate::keys::generate_keys(BitcoinNetwork::Regtest), false);
++        let p0 = funding(claimer._get_new_address(KeychainKind::Internal).unwrap().script_pubkey(), 30_000, 0xcd);
++        let p1 = funding(claimer._get_new_address(KeychainKind::Internal).unwrap().script_pubkey(), 30_000, 0xce);
++        let seal = claimer._get_new_address(KeychainKind::External).unwrap().script_pubkey();
++        let txin = |o: bdk_wallet::bitcoin::OutPoint| TxIn { previous_output: o, script_sig: ScriptBuf::new(), sequence: Sequence::ENABLE_RBF_NO_LOCKTIME, witness: Witness::new() };
++        let op = |t: &BdkTransaction| bdk_wallet::bitcoin::OutPoint { txid: t.compute_txid(), vout: 1 };
++        // [claimer 0, coin 0, claimer 1, coin 1] -> [commitment, payout 0, seal, payout 1, price]
++        let tx = BdkTransaction {
++            version: Version::TWO,
++            lock_time: LockTime::ZERO,
++            input: vec![txin(op(&p0)), txin(op(&c0)), txin(op(&p1)), txin(op(&c1))],
++            output: vec![
++                t0.unsigned_tx.output[0].clone(),
++                t0.unsigned_tx.output[1].clone(),
++                TxOut { value: Amount::from_sat(PRESIGNED_SEAL_SATS), script_pubkey: seal.clone() },
++                t1.unsigned_tx.output[1].clone(),
++                TxOut { value: Amount::from_sat(5_000), script_pubkey: ScriptBuf::from_hex(&("5120".to_string() + &"44".repeat(32))).unwrap() },
++            ],
++        };
++        let mut psbt = Psbt::from_unsigned_tx(tx).unwrap();
++        for (i, prev) in [&p0, &c0, &p1, &c1].into_iter().enumerate() {
++            psbt.inputs[i].witness_utxo = Some(prev.output[1].clone());
++            psbt.inputs[i].non_witness_utxo = Some(prev.clone());
++        }
++        let signed = claimer.sign_psbt(psbt.to_string(), None).unwrap();
++        let partial = psbt_extract_hex_cosigned_combined(&signed, 2).unwrap();
++        let txid = check_cosigned_combined_partial(templates.clone(), &partial, &seal.to_hex_string()).unwrap();
++        let prevouts: Vec<SwapInput> = [&p0, &p1].iter().map(|p| SwapInput { outpoint: format!("{}:1", p.compute_txid()), sats: 30_000, script: p.output[1].script_pubkey.to_hex_string(), tx: None }).collect();
++
++        let done = escrow.cosign_claim_all(templates.clone(), &partial, prevouts.clone()).unwrap();
++        assert_eq!(done.txid, txid);
++        let signed_tx = tx_of(&done.tx);
++        let prevs: Vec<TxOut> = [&p0, &c0, &p1, &c1].iter().map(|p| p.output[1].clone()).collect();
++        for k in 0..2 {
++            let i = combined_seller_index(k);
++            assert_eq!(signed_tx.input[i].witness.nth(0).unwrap().len(), 64, "coin {k}: SIGHASH_DEFAULT");
++            assert!(sig_ok(&signed_tx, i, &prevs), "coin {k} signed for this transaction");
++        }
++        assert!(sig_ok(&signed_tx, 0, &prevs) && sig_ok(&signed_tx, 2, &prevs), "the claimer's signatures are kept");
++        let mut no_price = signed_tx.clone();
++        no_price.output.pop();
++        assert!(!sig_ok(&no_price, 1, &prevs) && !sig_ok(&no_price, 3, &prevs), "neither coin's signature survives dropping the price");
++        assert!(escrow.cosign_claim_all(vec![templates[1].clone(), templates[0].clone()], &partial, prevouts).is_err(), "coins in another order are refused");
++    }
 +}
 diff --git a/src/wallet/rust_only.rs b/src/wallet/rust_only.rs
-index 4e07a9c..17b2c0d 100644
+index 4e07a9c..13c548c 100644
 --- a/src/wallet/rust_only.rs
 +++ b/src/wallet/rust_only.rs
 @@ -3,6 +3,7 @@
@@ -6266,7 +6449,7 @@ index 4e07a9c..17b2c0d 100644
          };
          let json = serde_json::to_string(&result_invalid).unwrap();
          let deserialized: ValidateConsignmentResult = serde_json::from_str(&json).unwrap();
-@@ -719,3 +912,1319 @@ mod tests {
+@@ -719,3 +912,1484 @@ mod tests {
          assert_eq!(IndexerProtocol::Esplora.to_string(), "Esplora");
      }
  }
@@ -6823,6 +7006,37 @@ index 4e07a9c..17b2c0d 100644
 +    change: Option<SwapOutput>,
 +    seller_txs: Vec<Option<String>>,
 +) -> Result<PresignedCombinedBuy, Error> {
++    combined_build(templates, consignments, buyer_inputs, seal_script, change.into_iter().collect(), seller_txs, Some(true))
++}
++
++/// MASKED: a launchpad gift claim that takes several of the escrow's pre-signed token coins at once (a claim of `k`
++/// NFTs takes `k` coins of the per-NFT amount, all onto the one seal at output 2). The same transaction as
++/// [`presigned_combined_buy`], but from co-signed templates: the escrow withheld its signatures, and adds them only
++/// when the claim is still valid ([`cosign_presigned_combined`]), so no coin can be spent outside a checked claim.
++/// `outputs` follow the payouts in order (the price, the extra NFTs' seals, the change), so the txid the NFTs are
++/// minted on is final before anyone signs.
++pub fn presigned_combined_claim(
++    templates: Vec<String>,
++    consignments: Vec<Vec<u8>>,
++    buyer_inputs: Vec<SwapInput>,
++    seal_script: String,
++    outputs: Vec<SwapOutput>,
++    seller_txs: Vec<Option<String>>,
++) -> Result<PresignedCombinedBuy, Error> {
++    combined_build(templates, consignments, buyer_inputs, seal_script, outputs, seller_txs, Some(false))
++}
++
++/// The combined transaction: `signed` as for [`listing_info`] (Some(true) every seller signed, Some(false) every
++/// seller's signature withheld), `outputs` appended after the payouts.
++fn combined_build(
++    templates: Vec<String>,
++    consignments: Vec<Vec<u8>>,
++    buyer_inputs: Vec<SwapInput>,
++    seal_script: String,
++    outputs: Vec<SwapOutput>,
++    seller_txs: Vec<Option<String>>,
++    signed: Option<bool>,
++) -> Result<PresignedCombinedBuy, Error> {
 +    use bdk_wallet::bitcoin::{Amount, Sequence, TxIn, Witness};
 +    use rgbstd::rgbcore::commit_verify::{CommitId, TryCommitVerify, mpc};
 +    use rgbstd::rgbcore::dbc::opret::OpretProof;
@@ -6846,7 +7060,7 @@ index 4e07a9c..17b2c0d 100644
 +    // the listings: each checked (seller signature, layout), no output listed twice, one version and lock time
 +    let mut ts: Vec<(Psbt, PresignedInfo)> = Vec::with_capacity(n);
 +    for t in &templates {
-+        let info = presigned_listing_info(t)?;
++        let info = listing_info(t, signed)?;
 +        ts.push((Psbt::from_str(t)?, info));
 +    }
 +    let version = ts[0].0.unsigned_tx.version;
@@ -6932,9 +7146,13 @@ index 4e07a9c..17b2c0d 100644
 +        output[combined_seller_index(k)] = p.unsigned_tx.output[SELLER].clone();
 +    }
 +    output[SEAL_VOUT] = TxOut { value: Amount::from_sat(SEAL_SATS), script_pubkey: script_from_hex(&seal_script)? };
-+    if let Some(c) = &change {
-+        let script = c.script.as_deref().ok_or(bad_listing("the change needs a script"))?;
-+        output.push(TxOut { value: Amount::from_sat(c.sats), script_pubkey: script_from_hex(script)? });
++    for c in &outputs {
++        let script = c.script.as_deref().ok_or(bad_listing("an output needs a script"))?;
++        let script = script_from_hex(script)?;
++        if script.is_op_return() {
++            return Err(bad_listing("only one OP_RETURN"));
++        }
++        output.push(TxOut { value: Amount::from_sat(c.sats), script_pubkey: script });
 +    }
 +    let tx = BdkTransaction { version, lock_time, input, output };
 +    let txid = tx.compute_txid();
@@ -7030,6 +7248,64 @@ index 4e07a9c..17b2c0d 100644
 +/// [`combined_seller_index`] says, with a valid seller signature; the seal at output 2 pays `seal_script`; one
 +/// OP_RETURN, the first output (the commitment).
 +pub fn check_presigned_combined_final(templates: Vec<String>, final_tx: &str, seal_script: &str) -> Result<String, Error> {
++    check_combined(templates, final_tx, seal_script, true)
++}
++
++/// The claimer's check of its signed combined claim before handing it to the escrow: [`check_presigned_combined_final`]
++/// with every escrow input still unsigned (the escrow signs last). Returns the txid.
++pub fn check_cosigned_combined_partial(templates: Vec<String>, partial_tx: &str, seal_script: &str) -> Result<String, Error> {
++    check_combined(templates, partial_tx, seal_script, false)
++}
++
++/// The escrow's side of a combined claim: `templates` its own signed ones, in the claim's order; `partial_tx` the
++/// claimer's signed transaction with every escrow input empty. Puts each signature at its input
++/// ([`combined_seller_index`]), checks the whole transaction like the buyer would (the seal is output 2, whatever it
++/// pays) and returns it, hex, with its txid.
++pub fn cosign_presigned_combined(templates: Vec<String>, partial_tx: &str) -> Result<CosignedTx, Error> {
++    let bytes = <Vec<u8> as bdk_wallet::bitcoin::hex::FromHex>::from_hex(partial_tx.trim()).map_err(|_| bad_listing("bad transaction hex"))?;
++    let mut tx: BdkTransaction = bdk_wallet::bitcoin::consensus::deserialize(&bytes).map_err(|_| bad_listing("bad transaction"))?;
++    let n = templates.len();
++    if n < 2 || tx.input.len() < n + 2 || tx.output.len() < n + 2 {
++        return Err(bad_listing("the transaction does not follow the combined layout"));
++    }
++    let slots: Vec<usize> = (0..n).map(combined_seller_index).collect();
++    for &i in &slots {
++        if !tx.input[i].witness.is_empty() {
++            return Err(bad_listing("a seller's input is already signed"));
++        }
++    }
++    if tx.input.iter().enumerate().any(|(i, x)| !slots.contains(&i) && x.witness.is_empty() && x.script_sig.is_empty()) {
++        return Err(bad_listing("an input of the claimer is not signed"));
++    }
++    for (k, t) in templates.iter().enumerate() {
++        let t = Psbt::from_str(t)?;
++        tx.input[slots[k]].witness = t.inputs[SELLER].final_script_witness.clone().ok_or(bad_listing("this template is not signed"))?;
++    }
++    let seal = tx.output[SEAL_VOUT].script_pubkey.to_hex_string();
++    let hex = bdk_wallet::bitcoin::consensus::encode::serialize_hex(&tx);
++    let txid = check_presigned_combined_final(templates, &hex, &seal)?;
++    Ok(CosignedTx { txid, tx: hex })
++}
++
++/// [`psbt_extract_hex_cosigned`] for a combined claim of `n` coins: every input finalized but the escrow's (at
++/// [`combined_seller_index`]), left empty.
++pub fn psbt_extract_hex_cosigned_combined(psbt: &str, n: usize) -> Result<String, Error> {
++    let psbt = Psbt::from_str(psbt)?;
++    let slots: Vec<usize> = (0..n).map(combined_seller_index).collect();
++    if n < 2 || psbt.inputs.len() < n + 2 {
++        return Err(bad_listing("the transaction does not follow the combined layout"));
++    }
++    if slots.iter().any(|&i| psbt.inputs[i].final_script_witness.is_some()) {
++        return Err(bad_listing("the seller's inputs must be left for the seller to sign"));
++    }
++    if psbt.inputs.iter().enumerate().any(|(i, x)| !slots.contains(&i) && x.final_script_witness.is_none() && x.final_script_sig.is_none()) {
++        return Err(bad_listing("an input is not signed"));
++    }
++    let tx = psbt.extract_tx_unchecked_fee_rate();
++    Ok(bdk_wallet::bitcoin::consensus::encode::serialize_hex(&tx))
++}
++
++fn check_combined(templates: Vec<String>, final_tx: &str, seal_script: &str, seller_signed: bool) -> Result<String, Error> {
 +    let bytes = <Vec<u8> as bdk_wallet::bitcoin::hex::FromHex>::from_hex(final_tx.trim()).map_err(|_| bad_listing("bad transaction hex"))?;
 +    let tx: BdkTransaction = bdk_wallet::bitcoin::consensus::deserialize(&bytes).map_err(|_| bad_listing("bad transaction"))?;
 +    let n = templates.len();
@@ -7037,7 +7313,7 @@ index 4e07a9c..17b2c0d 100644
 +        return Err(bad_listing("the transaction does not follow the combined layout"));
 +    }
 +    for (k, t) in templates.iter().enumerate() {
-+        presigned_listing_info(t)?;
++        listing_info(t, Some(seller_signed))?;
 +        let t = Psbt::from_str(t)?;
 +        let tt = &t.unsigned_tx;
 +        let i = combined_seller_index(k);
@@ -7051,7 +7327,11 @@ index 4e07a9c..17b2c0d 100644
 +            return Err(bad_listing(&format!("listing {}'s payout changed", k + 1)));
 +        }
 +        let prev = t.inputs[SELLER].witness_utxo.clone().ok_or(bad_listing("a seller's input has no amount"))?;
-+        check_seller_signature_at(&tx, i, &prev, &tx.input[i].witness)?;
++        if seller_signed {
++            check_seller_signature_at(&tx, i, &prev, &tx.input[i].witness)?;
++        } else if !tx.input[i].witness.is_empty() {
++            return Err(bad_listing("the seller's inputs must be left for the seller to sign"));
++        }
 +    }
 +    if tx.output[SEAL_VOUT].script_pubkey != script_from_hex(seal_script)? || tx.output[SEAL_VOUT].value.to_sat() != SEAL_SATS {
 +        return Err(bad_listing("the seal does not pay the buyer"));
@@ -7461,6 +7741,74 @@ index 4e07a9c..17b2c0d 100644
 +        assert!(v.valid, "{:?} {:?}", v.error, v.details);
 +        assert_eq!(v.seal_amount, Some(14));
 +        assert_eq!(ls.iter().map(|l| l.amount).sum::<u64>(), 14);
++    }
++
++    #[test]
++    fn combined_claim_from_cosigned_coins() {
++        // three of the escrow's gift coins (22 each), handed to the claimer without the escrow's signatures
++        let ls = combined::listings(&[22, 22, 22], 0x70, 1000);
++        let signed: Vec<String> = ls.iter().map(|l| l.template.clone()).collect();
++        let stripped: Vec<String> = signed.iter().map(|t| presigned_strip_seller(t).unwrap()).collect();
++        let consignments: Vec<Vec<u8>> = ls.iter().map(|l| l.consignment.clone()).collect();
++        let (inputs, seal, buyer) = combined_buyer();
++        let price = SwapOutput { script: Some("5120".to_string() + &"44".repeat(32)), sats: 6000 };
++        let nft2 = SwapOutput { script: Some(buyer.clone()), sats: SEAL_SATS };
++        let nft3 = SwapOutput { script: Some(buyer.clone()), sats: SEAL_SATS };
++        let change = SwapOutput { script: Some(buyer.clone()), sats: 100000 + 3000 - 3 * 2000 - SEAL_SATS - 6000 - 2 * SEAL_SATS - 1200 };
++        let outs = vec![price.clone(), nft2, nft3, change];
++
++        // signed templates aren't a claim's: the escrow's signature must be withheld
++        assert!(presigned_combined_claim(signed.clone(), consignments.clone(), inputs.clone(), seal.clone(), outs.clone(), vec![None; 3]).is_err());
++        // a second OP_RETURN would move the commitment
++        let mut opret = outs.clone();
++        opret.push(SwapOutput { script: Some("6a20".to_string() + &"01".repeat(32)), sats: 0 });
++        assert!(presigned_combined_claim(stripped.clone(), consignments.clone(), inputs.clone(), seal.clone(), opret, vec![None; 3]).is_err());
++
++        let res = presigned_combined_claim(stripped.clone(), consignments.clone(), inputs, seal.clone(), outs, vec![None; 3]).unwrap();
++        let psbt = Psbt::from_str(&res.psbt).unwrap();
++        // layout: [buyer 0, coin 0, buyer 1, coin 1, coin 2], [commitment, payout 0, seal, payout 1, payout 2, price, nft 2, nft 3, change]
++        assert_eq!(psbt.unsigned_tx.input.len(), 5);
++        assert_eq!(psbt.unsigned_tx.output.len(), 9);
++        assert_eq!(psbt.unsigned_tx.output[5], TxOut { value: Amount::from_sat(6000), script_pubkey: script_from_hex(price.script.as_deref().unwrap()).unwrap() }, "the price follows the payouts");
++        assert_eq!(psbt.unsigned_tx.compute_txid().to_string(), res.txid, "the NFTs can be minted on this txid: nothing after it changes it");
++        let slots: Vec<usize> = (0..3).map(combined_seller_index).collect();
++        for &i in &slots {
++            assert!(psbt.inputs[i].final_script_witness.is_none(), "coin at {i} still unsigned");
++        }
++
++        // the claimer signs its own inputs only
++        let mut mine = psbt.clone();
++        for (i, inp) in mine.inputs.iter_mut().enumerate() {
++            if !slots.contains(&i) {
++                inp.final_script_witness = Some(Witness::from_slice(&[vec![1u8; 64]]));
++            }
++        }
++        let partial = psbt_extract_hex_cosigned_combined(&mine.to_string(), 3).unwrap();
++        assert!(psbt_extract_hex_cosigned_combined(&res.psbt, 3).is_err(), "the claimer's inputs must be signed");
++        assert_eq!(check_cosigned_combined_partial(stripped.clone(), &partial, &seal).unwrap(), res.txid);
++        assert!(check_cosigned_combined_partial(stripped.clone(), &partial, &buyer).is_err(), "the seal must pay the claimer");
++
++        // the escrow signs last, at each coin's index, and checks the whole transaction
++        assert!(cosign_presigned_combined(stripped.clone(), &partial).is_err(), "only signed templates can co-sign");
++        let done = cosign_presigned_combined(signed.clone(), &partial).unwrap();
++        assert_eq!(done.txid, res.txid, "signatures don't change the txid");
++        assert!(cosign_presigned_combined(signed.clone(), &done.tx).is_err(), "not twice");
++        assert_eq!(check_presigned_combined_final(signed.clone(), &done.tx, &seal).unwrap(), res.txid);
++        assert!(check_cosigned_combined_partial(stripped.clone(), &done.tx, &seal).is_err(), "a signed claim isn't a partial one");
++        // a claimer input left unsigned: refused before the escrow signs anything
++        let mut unsigned: BdkTransaction = bdk_wallet::bitcoin::consensus::deserialize(&<Vec<u8> as bdk_wallet::bitcoin::hex::FromHex>::from_hex(&partial).unwrap()).unwrap();
++        unsigned.input[0].witness = Witness::new();
++        assert!(cosign_presigned_combined(signed.clone(), &bdk_wallet::bitcoin::consensus::encode::serialize_hex(&unsigned)).is_err());
++        // coins in another order: each signature is checked at its own index
++        let mut other = signed.clone();
++        other.swap(1, 2);
++        assert!(cosign_presigned_combined(other, &partial).is_err());
++
++        // RGB: the seal gets every coin's tokens
++        let completed = complete_presigned_consignment(&res.consignment, &res.txid, &done.tx).unwrap();
++        let v = inspect_swap_consignment(&completed, &res.txid, BitcoinNetwork::Regtest, Some(SEAL_VOUT as u32)).unwrap();
++        assert!(v.valid, "{:?} {:?}", v.error, v.details);
++        assert_eq!(v.seal_amount, Some(66), "3 coins of 22 on the one seal");
 +    }
 +
 +    #[test]

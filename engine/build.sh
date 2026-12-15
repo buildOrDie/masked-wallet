@@ -35,7 +35,6 @@ rm -rf "$work"; mkdir -p "$(dirname "$work")"
 git clone --quiet --depth 1 --branch "$tag" https://github.com/UTEXO-Protocol/rgb-lib-wasm.git "$work"
 [[ "$(git -C "$work" rev-parse HEAD)" == "$commit" ]] || { echo "Upstream $tag is not $commit any more. Stop."; exit 1; }
 git -C "$work" apply "$here/masked-b5.patch"
-git -C "$work" apply "$here/gift-fuse.patch"
 # swaps, listings, the wallet upgrade and the engine's own tests, natively
 (cd "$work" && cargo test --locked --lib -q)
 # no paths of this computer in the published engine: Rust and C keep source paths for error messages, and those
