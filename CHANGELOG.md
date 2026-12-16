@@ -1,9 +1,15 @@
+# What's new in MASKED
+
+## 2.32.52
+- RGB: a save asked while the engine is busy no longer crashes it (invoice crash)
+- RGB: tells launchpads it mints collections with a token (mintToken)
+
 ## 2.32.51
 - RGB: gift claims signed whole by the launchpad (SIGHASH_ALL); engine masked-b5
 - RGB: extra NFTs of a gift claim on the RGB side; stuck old claims stop retrying after a day
 - RGB: approval shows the token gift; incoming token amount on the token row and above NFTs
 
-# What's new in MASKED
+
 
 Newest first. Every version is on the [Releases](../../releases) page; the Android app (APK) is attached to the releases that have one.
 

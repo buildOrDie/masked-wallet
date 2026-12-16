@@ -1269,7 +1269,7 @@ test('requests: a mint whose NFTs carry their picture inside keeps `preview` thr
 test('requests: getCapabilities tells the app\'s Market tab what this MASKED can mint, without connecting', async () => {
   const { makeHandler } = await import('../src/dapp/requests.mjs');
   const handle = makeHandler({ getPublic: async () => ({ address: 'tb1qexample', net: 'signet' }), getTrade: async () => null, getSites: async () => ({}), setSites: async () => {}, openApproval: async () => { throw new Error('no approval expected'); }, emitTo: () => {} });
-  assert.deepEqual(await handle('https://signet.maskedwallet.com', 'getCapabilities', {}), { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true, royalty: true } });
+  assert.deepEqual(await handle('https://signet.maskedwallet.com', 'getCapabilities', {}), { rgb: { mintBatchMax: 10, mintEmbed: true, mintFee: true, royalty: true, mintToken: true } });
 });
 
 test('royalty (2.32.17): the seller signs the price less the royalty; the buyer pays it in one more output, checked', async () => {

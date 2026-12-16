@@ -319,7 +319,13 @@ export class LiteWallet {
   async save() {
     // the files first: a state that names an NFT is never saved without its picture kept
     try { await this.keepMedia(); } catch (e) { console.warn('[MASKED] NFT files not kept', e); }
-    await this.wallet.flush(); this.keepLastFull();
+    try { await this.wallet.flush(); } catch (e) {
+      // the engine is in another step (one awaiting the network): that step saves when it's done; saving now would
+      // have crashed the engine (2.32.52: it says busy instead)
+      if (/RGB engine busy/.test(String(e?.message || e))) { console.info('[MASKED] save skipped: a step is running, it saves'); return; }
+      throw e;
+    }
+    this.keepLastFull();
     this.journalSeals();
   }
   /**

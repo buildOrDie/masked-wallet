@@ -120,6 +120,9 @@
       // 2.32.17: a collection's royalty on resale: listInstant({ …, royalty: { sats } }) signs the price less it, and
       // buyInstant pays listing.royalty ({ sats, script, address }) in one more output of the purchase
       royalty: true,
+      // 2.32.52: a mint's token comes with it (its claim co-seals an RGB20 allocation, every NFT of it on this wallet's RGB
+      // side): a launchpad whose collection has a token asks for this before it offers a claim
+      mintToken: true,
       /** buyer, several at once: { items: [{ offerId, offer, listing }], network, feeRate? } → { results: [{ offerId, txid } | { offerId, error }] }. One approval, cheapest first; from 2.30 up to 10 in one transaction (they share its txid) */
       buyInstantMany: (o = {}) => request('rgbInstantBuyMany', o),
       /** 2.32.29: the RGB balance's bitcoin, { settled, pending } (sats), so a site can say before buying how many NFTs it
