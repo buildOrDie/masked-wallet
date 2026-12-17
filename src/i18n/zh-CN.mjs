@@ -1653,6 +1653,7 @@ export const ZH_CN = {
   "Found {0} purchases: they show after the next refresh (a minute or two)": "已找到 {0} 笔购买:下次刷新后（一两分钟）就会显示",
   "{0} couldn't be recovered: check the transaction ID and try again.": "有 {0} 笔无法找回:请检查交易 ID 后重试。",
   "{0} couldn't be recovered: check the transaction IDs and try again.": "有 {0} 笔无法找回:请检查交易 ID 后重试。",
+  "{0} couldn't be recovered: {1}": "有 {0} 笔无法找回:{1}",
   "{0} already in your wallet": "有 {0} 个已经在你的钱包里",
   "{0} on a coin another wallet owns, not yours to recover": "有 {0} 个在其他钱包的币上，你无法找回",
   "Wallet log": "钱包日志",

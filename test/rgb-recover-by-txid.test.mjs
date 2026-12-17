@@ -67,3 +67,38 @@ test('a valid ID for a purchase on another wallet\'s coin is "not yours", not a 
   assert.deepEqual(res.notMine.map((n) => n.txid), [D], 'reported as another wallet\'s coin');
   assert.equal(res.failed.length, 0, 'not lumped into "couldn\'t be recovered: check the transaction ID"');
 });
+
+test('2.32.53: a bought output the sync never saw gets a full scan, then is recovered', async () => {
+  const E = T('e');
+  const { w, staged, fetchFn } = wallet({ soldByTxid: { [E]: sold(E, 'rgb:new') } });
+  let scans = 0, first = true;
+  const stage = w.wallet.recoverWitnessPurchase;
+  w.wallet.recoverWitnessPurchase = async (...a) => { if (first) { first = false; throw new Error("that output isn't on-chain for this wallet yet: refresh, then try again"); } return stage(...a); };
+  w.syncWallet = async ({ full }) => { if (full) scans++; };
+  const res = await w.recoverPurchasesByTxids('https://market/sold', [E], { fetchFn });
+  assert.equal(scans, 1, 'one full scan');
+  assert.deepEqual(res.recovered.map((r) => r.txid), [E]);
+  assert.equal(res.failed.length, 0);
+  assert.deepEqual(staged, [E]);
+});
+
+test('2.32.53: still unseen after the full scan is a failure with its reason', async () => {
+  const F = T('f');
+  const { w, fetchFn } = wallet({ soldByTxid: { [F]: sold(F, 'rgb:new') }, throwOnStage: { [F]: "that output isn't on-chain for this wallet yet: refresh, then try again" } });
+  let scans = 0; w.syncWallet = async () => { scans++; };
+  const res = await w.recoverPurchasesByTxids('https://market/sold', [F], { fetchFn });
+  assert.equal(scans, 1);
+  assert.deepEqual(res.failed.map((f) => f.txid), [F]);
+  assert.match(res.failed[0].error, /isn't on-chain/);
+});
+
+test('2.32.53: a market that misses one answer is asked again', async () => {
+  const G = T('9');
+  const { w, staged } = wallet({});
+  let calls = 0;
+  const fetchFn = async () => { calls++; return calls === 1 ? { ok: false } : { ok: true, json: async () => sold(G, 'rgb:new') }; };
+  const res = await w.recoverPurchasesByTxids('https://market/sold', [G], { fetchFn });
+  assert.equal(calls, 2);
+  assert.deepEqual(res.recovered.map((r) => r.txid), [G]);
+  assert.deepEqual(staged, [G]);
+});

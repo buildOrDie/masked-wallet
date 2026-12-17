@@ -148,6 +148,9 @@ export function outspendCacheClear() { spendsMem = {}; spendsReadAt = Date.now()
 /** Most lots one transaction makes (outputs of one move; the market splits a listing into at most 10). */
 const LOTS_ONE_TX_MAX = 20;
 
+/** The engine's answer when a bought output is this wallet's but its sync never saw it (recover_witness_purchase). */
+const UNSEEN_OUTPUT = /isn'?t on-chain for this wallet yet/i;
+
 export class LiteWallet {
   /**
    * @param {object} lib  the loaded rgb-lib-wasm module ({ WasmWallet, WasmInvoice, restoreKeys })
@@ -3411,8 +3414,13 @@ export class LiteWallet {
       throw new Error('This version can\'t recover a purchase by its transaction ID. Update MASKED.');
     }
     const online = this.requireOnline();
-    const r = await fetchFn(`${soldUrl}/${encodeURIComponent(t)}`);
-    if (!r.ok) throw new Error('No purchase for that transaction ID on the market.');
+    // 2.32.53: the market can miss an answer for a moment (a restart, a busy engine): ask up to 3 times before giving up
+    let r = null;
+    for (let i = 0; i < 3; i++) {
+      try { r = await fetchFn(`${soldUrl}/${encodeURIComponent(t)}`); if (r.ok) break; } catch { r = null; }
+      if (i < 2) await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+    }
+    if (!r?.ok) throw new Error('No purchase for that transaction ID on the market.');
     const sold = await r.json();
     if (String(sold?.txid || '').toLowerCase() !== t || !sold.consignment || !sold.templateTxid) {
       throw new Error('The market has no recoverable data for that transaction ID.');
@@ -3450,16 +3458,29 @@ export class LiteWallet {
     const have = new Set();
     try { for (const x of plain(this.wallet.listAssets([]) || {})?.uda || []) if (x?.assetId) have.add(String(x.assetId)); } catch { /* none known: every txid is tried */ }
     const recovered = [], already = [], notMine = [], failed = [];
-    for (const t of list) {
-      try {
-        const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have });
-        (res.status === 'present' ? already : recovered).push(res);
-      } catch (e) {
-        const msg = String(e?.message || e);
-        console.warn('[MASKED recover]', t, '→', msg); // 2.32.47: surface the raw engine error in the console for support
-        // the engine refuses an output that isn't this wallet's: a valid TX, just someone else's purchase, not a bad ID
-        (/not this wallet'?s|nothing to recover onto/i.test(msg) ? notMine : failed).push({ txid: t, error: msg });
+    const tryAll = async (ids) => {
+      const unseen = [];
+      for (const t of ids) {
+        try {
+          const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have });
+          (res.status === 'present' ? already : recovered).push(res);
+        } catch (e) {
+          const msg = String(e?.message || e);
+          console.warn('[MASKED recover]', t, '→', msg); // 2.32.47: surface the raw engine error in the console for support
+          // the engine refuses an output that isn't this wallet's: a valid TX, just someone else's purchase, not a bad ID
+          if (/not this wallet'?s|nothing to recover onto/i.test(msg)) notMine.push({ txid: t, error: msg });
+          else if (UNSEEN_OUTPUT.test(msg)) unseen.push({ txid: t, error: msg });
+          else failed.push({ txid: t, error: msg });
+        }
       }
+      return unseen;
+    };
+    let unseen = await tryAll(list);
+    // 2.32.53: the bought output is this wallet's but its sync never saw it: an address the saved state doesn't track
+    // (an older backup, a state saved before the buy). A full scan finds it; then those purchases are tried once more.
+    if (unseen.length) {
+      try { await this.syncWallet({ full: true }); unseen = await tryAll(unseen.map((u) => u.txid)); } catch (e) { console.warn('[MASKED recover] full scan', String(e?.message || e)); }
+      failed.push(...unseen);
     }
     // one refresh validates and assigns everything staged above, instead of one per purchase
     if (recovered.length) { try { await this.wallet.refresh(this.requireOnline(), null, [], false); } catch { /* assigned on the next refresh */ } await this.save(); }

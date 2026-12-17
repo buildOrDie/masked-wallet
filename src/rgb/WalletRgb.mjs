@@ -1853,7 +1853,8 @@ export class WalletRgb {
           if (recovered.length) app.toast(recovered.length === 1 ? 'Found your purchase: it shows after the next refresh (a minute or two)' : `Found ${recovered.length} purchases: they show after the next refresh (a minute or two)`, 8000);
           if (already.length) app.toast(`${already.length} already in your wallet`, 5000);
           if (notMine.length) app.toast(`${notMine.length} on a coin another wallet owns, not yours to recover`, 6000);
-          if (failed.length) throw new Error(`${failed.length} couldn't be recovered: check the transaction ID${failed.length > 1 ? 's' : ''} and try again.`);
+          // 2.32.53: say why (the first reason), so a screenshot tells support what went wrong
+          if (failed.length) throw new Error(`${failed.length} couldn't be recovered: ${String(failed[0].error || 'check the transaction IDs and try again.').slice(0, 160)}`);
           return { recovered, already, notMine, failed };
         } finally { this.recovering = ''; app.render(); }
       });
