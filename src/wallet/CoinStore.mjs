@@ -85,28 +85,18 @@ export class CoinStore {
     if (o && (o.ins || o.runes)) return true;
     const i = this.app.inscriptions.of(c);
     if (i && !i.unknown) return true;
-    if (c.sats != null && c.sats <= INSCRIPTION_MAX) return !(this.freed().has(`${c.txid}:${c.vout}`) && o && this.safeToFree(c));
+    if (c.sats != null && c.sats <= INSCRIPTION_MAX) return !(this.freed().has(`${c.txid}:${c.vout}`) && o);
     return false;
   }
 
   // ---- unlocking a small coin (a 500-sat test payment, say) ----
   freed() { return new Set(this.store.getJson(this.freeKey, []) || []); }
 
-  /** Never unlock a small Shielded coin that holds LEAF (its LEAF moves only with that coin). */
-  safeToFree(c) {
-    if (!c.tweak) return true;
-    const leaf = this.app.leaf;
-    if (!leaf) return true;
-    const a = this.account.codec.trAddress(c.output);
-    return !leaf.seen().has(a) && !leaf.sh.some((s) => s.address === a);
-  }
-
   /**
    * Make a small coin spendable: only after ord has checked it holds no inscription or rune.
-   * @returns {Promise<'freed'|'inscription'|'leaf'|'unchecked'>}
+   * @returns {Promise<'freed'|'inscription'|'unchecked'>}
    */
   async unlockSmall(c) {
-    if (!this.safeToFree(c)) return 'leaf';
     await this.ord.check([c], 12000, { force: true });
     const o = this.ord.of(c);
     if (!o) return 'unchecked';

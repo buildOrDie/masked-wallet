@@ -1,9 +1,8 @@
 // Fixes from the 28 Oct 2026 review: locking reaches every wallet page, confirmed Shielded change becomes
-// spendable, LEAF lookups don't expose Shielded addresses by default, and LEAF state never leaks across accounts.
+// spendable.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hex } from '@scure/base';
-import { schnorr } from '@noble/curves/secp256k1';
 import { MaskedApp, walletApp, Keyring } from './helpers/wallet-app.mjs';
 import { EPOCH_KEY } from '../src/app/LockController.mjs';
 
@@ -55,41 +54,6 @@ test('a Shielded coin added unconfirmed becomes confirmed when the scan server f
   assert.equal(app.coins.shielded[0].pending, false);
 });
 
-test('LEAF: Shielded addresses are only looked up when known to hold LEAF, or when opted in', () => {
-  const keys = Keyring.fromMnemonic(WORDS, '', 'main');
-  const app = walletApp(keys);
-  const coin = (k, sats, t) => ({ key: k, txid: k.repeat(32), vout: 0, sats, tweak: t.repeat(32), output: hex.encode(schnorr.getPublicKey(hex.decode(keys.outputPriv(t.repeat(32))))) });
-  app.coins.shielded = [coin('a', 330, '01'), coin('b', 330, '02'), coin('c', 50_000, '03')];
-  const leaf = app.leaf;
-  leaf.setScanShielded(false);
-  assert.deepEqual(leaf.lookupCoins().map((c) => c.key), [], 'default: no Shielded address leaves the wallet');
-  leaf.remember(app.account.codec.trAddress(app.coins.shielded[1].output));
-  assert.deepEqual(leaf.lookupCoins().map((c) => c.key), ['b'], 'only the one we sent LEAF to');
-  leaf.setScanShielded(true);
-  assert.deepEqual(leaf.lookupCoins().map((c) => c.key), ['a', 'b'], 'opted in: small coins, never big BTC coins');
-  leaf.setScanShielded(false);
-});
-
-test('LEAF: switching account clears its balances, and a refresh started before is thrown away', async () => {
-  const app = walletApp(Keyring.fromMnemonic(WORDS, '', 'main'));
-  const leaf = app.leaf;
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  leaf.fetch = async (url) => {
-    await gate;
-    const body = String(url).endsWith('/status') ? { network: 'bitcoin', token: { tick: 'LEAF' }, indexer: { synced: true } } : { leaf: { balance: '999', decimals: 8 } };
-    return new Response(JSON.stringify(body), { status: 200 });
-  };
-  app.servers.base = () => 'https://x.invalid/';
-  const p = leaf.refresh(true);
-  app.state.wallet = Keyring.fromMnemonic(WORDS, '', 'main', 1); // Account 2
-  app.loadWalletData();
-  assert.equal(leaf.pub, null, 'nothing carried over');
-  release(); await p;
-  assert.equal(leaf.pub, null, 'the old refresh did not write Account 1’s balance into Account 2');
-  await assert.rejects(leaf.build({ from: 'public', to: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', amount: '1', rate: 2 }), /Checking your LEAF/);
-});
-
 test('a small coin (500 sats) can be unlocked once ord says it is plain bitcoin, then spent with another coin', async () => {
   const keys = Keyring.fromMnemonic(WORDS, '', 'main');
   const app = walletApp(keys);
@@ -115,17 +79,6 @@ test('a small coin (500 sats) can be unlocked once ord says it is plain bitcoin,
   assert.ok(app.coins.maxSendable('public', 1) > 2000, 'max counts every free coin');
   app.coins.relockSmall(`${'33'.repeat(32)}:0`);
   assert.ok(app.coins.isProtected(app.coins.public[0]), 'protect again');
-});
-
-test('a small Shielded coin that holds LEAF is never unlocked', async () => {
-  const keys = Keyring.fromMnemonic(WORDS, '', 'main');
-  const app = walletApp(keys);
-  const tweak = '04'.repeat(32);
-  const c = { key: 'l', txid: '41'.repeat(32), vout: 0, sats: 330, tweak, output: hex.encode(schnorr.getPublicKey(hex.decode(keys.outputPriv(tweak)))) };
-  app.coins.shielded = [c];
-  app.leaf.remember(app.account.codec.trAddress(c.output));
-  assert.equal(await app.coins.unlockSmall(c), 'leaf');
-  assert.ok(app.coins.isProtected(c));
 });
 
 test('bitcoin added to the RGB balance goes in as a few coins (several RGB buys in a row each have one)', async () => {

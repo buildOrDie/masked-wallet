@@ -14,7 +14,6 @@ import { ShieldedScanner } from '../scan/ShieldedScanner.mjs';
 import { DeployRegistry, MintLog, PendingTransfers, TransferLog } from '../tokens/records.mjs';
 import { TokenBook } from '../tokens/TokenBook.mjs';
 import { TokenTx } from '../tokens/TokenTx.mjs';
-import { LeafBook } from '../tokens/LeafBook.mjs';
 import { EcashBook } from '../ecash/EcashBook.mjs';
 import { OrdinalGallery } from '../ordinals/Gallery.mjs';
 import { RecipientBook, lookAlike } from '../security/guard.mjs';
@@ -75,7 +74,6 @@ export class MaskedApp {
     this.pending = new PendingTransfers(this);
     this.tokens = new TokenBook(this);
     this.tokenTx = new TokenTx(this);
-    this.leaf = new LeafBook(this);
     this.ecash = new EcashBook(this);
     this.gallery = new OrdinalGallery(this);
     this.recips = new RecipientBook(store);
@@ -138,7 +136,6 @@ export class MaskedApp {
       () => this.trade.recoverShieldedTransfers(),
       () => this.fees.refreshPrice(),
       () => this.offline.flush(),
-      () => this.leaf.refresh(),
     ];
   }
 
@@ -147,7 +144,6 @@ export class MaskedApp {
     this.sync.loadProgress();
     this.coins.load();
     this.tokens.resetCache();
-    this.leaf?.reset(); // LEAF balances belong to one account on one network
     this.ecash?.stopWatching(); this.ecash?.reset(); this.state.ecash = {}; // ecash too
     this.gallery?.reset(); this.state.ord = {}; // and the inscriptions on show
   }

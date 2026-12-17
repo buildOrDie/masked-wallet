@@ -3,7 +3,6 @@ import { LANG_KEY } from '../../i18n/translate.mjs';
 import { esc, fmtBtc, sumSats } from '../../core/format.mjs';
 import { INSCRIPTION_MAX } from '../../ordinals/envelope.mjs';
 import { View } from '../View.mjs';
-import { LeafView } from './LeafView.mjs';
 import { EcashView } from './EcashView.mjs';
 import { OrdinalsView } from './OrdinalsView.mjs';
 import { I, btcLogo, shieldLogo } from '../html.mjs';
@@ -67,7 +66,6 @@ export class HomeView extends View {
       ? `<button class="protect-row pending-row" data-go="activity" data-filter="all"><span class="pend-dot" aria-hidden="true"></span><span><b>${fmtBtc(sumSats(waiting))} ${unit} pending</b> · ${waiting.length} coin${waiting.length === 1 ? '' : 's'} waiting for a block</span><span class="chev">›</span></button>`
       : '';
     const usd = (s) => fees.usdOf(s);
-    const leafRow = LeafView.homeRow(app, side);
     // the phone app: a newer version is out (it isn't on Google Play, so this is how people hear of it)
     const up = app.update?.available();
     const updateRow = up ? HomeView.updateCard(app, up) : '';
@@ -106,7 +104,7 @@ export class HomeView extends View {
     </section>
     ${account.isTest ? '' : `<section class="ec-home">${EcashView.homeRow(app)}</section>`}
     ${w.source === 'example' ? '' : `<section class="ec-home">${OrdinalsView.homeRow(app)}</section>`}
-    ${app.ui.tokens.home(side, leafRow)}
+    ${app.ui.tokens.home(side)}
     ${RgbHome.render(app)}`;
   }
 }

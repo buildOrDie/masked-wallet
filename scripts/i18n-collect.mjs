@@ -35,7 +35,7 @@ for (const net of ['main', 'signet']) {
   for (const who of ['me', 'anyone', 'self']) { state.f.deployWho = who; state.f.mintMode = 'deploy'; views(app, ['mint']); }
   for (const to of ['shielded', 'other', 'public']) { state.f.mintTo = to; state.f.mintMode = 'mint'; views(app, ['mint']); }
   for (const m of ['receive', 'send', 'pay', 'topup', 'mints']) { state.f.ecMode = m; views(app, ['ecash']); }
-  views(app, ['ordinals', 'leaf', 'relay']);
+  views(app, ['ordinals', 'relay']);
   state.f.sendMode = 'airdrop'; views(app, ['send']); state.f.sendMode = '';
   try { localStorage.setItem('masked.rgb.mainnet-beta', '1'); } catch {}
   views(app, ['home', 'settings']);

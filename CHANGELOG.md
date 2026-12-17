@@ -1,6 +1,7 @@
 # What's new in MASKED
 
 ## 2.32.59
+- CRC-20 (LEAF) removed: its indexer API is gone
 - RGB: a receive whose copy was lost after download is downloaded again from the transfer server
 
 ## 2.32.58

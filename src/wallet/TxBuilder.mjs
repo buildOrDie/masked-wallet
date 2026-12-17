@@ -107,7 +107,6 @@ export class TxBuilder {
     const coin = this.coins.publicThenShielded().find((c) => c.key === coinKey && !c.example);
     if (!coin) throw new Error('That inscription is no longer in this wallet. Refresh the gallery.');
     const from = this.coins.shielded.includes(coin) ? 'shielded' : 'public';
-    if (from === 'shielded' && !this.coins.safeToFree(coin)) throw new Error('This coin also holds LEAF. Send the LEAF first, then the inscription.');
     await this.coins.ensureOrd(from);
     const account = this.account, codec = account.codec;
     const recipient = to === 'self' ? account.shieldAddr() : String(to || '').trim();

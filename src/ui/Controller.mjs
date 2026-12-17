@@ -12,7 +12,6 @@ import { TxPolicy } from '../bitcoin/RawTransaction.mjs';
 import { FEE_MAX, FEE_MIN, FeeOracle } from '../net/FeeOracle.mjs';
 import { EsploraPool } from '../net/EsploraPool.mjs';
 import { Keyring } from '../wallet/Keyring.mjs';
-import { fmtLeaf } from '../tokens/leaf.mjs';
 import { normalizeMint, peekToken } from '../ecash/EcashBook.mjs';
 import { SendView } from './views/SendView.mjs';
 import { AirdropView } from './views/AirdropView.mjs';
@@ -25,7 +24,7 @@ import { I } from './html.mjs';
 const { b2n } = sp.util;
 
 /** Which status line an error goes to, by view. */
-const ERROR_SLOT = { ordinals: 'ord', ecash: 'ecash', send: 'send', shield: 'send', leaf: 'leaf', drop: 'drop', mint: 'mint', settings: 'wallet', activity: 'scan', relay: 'relay' };
+const ERROR_SLOT = { ordinals: 'ord', ecash: 'ecash', send: 'send', shield: 'send', drop: 'drop', mint: 'mint', settings: 'wallet', activity: 'scan', relay: 'relay' };
 
 export class Controller {
   /** @param {import('../app/MaskedApp.mjs').MaskedApp} app */
@@ -90,7 +89,6 @@ export class Controller {
     if (t.hasAttribute?.('data-poisonok')) { this.f.poisonOk = t.checked; this.render(); return; }
     if (t.hasAttribute?.('data-eclockok')) { this.f.ecLockOk = t.checked; this.render(); return; }
     if (t.hasAttribute?.('data-rgbbeta')) { this.app.rgb.betaOk = t.checked; this.render(); return; }
-    if (t.hasAttribute?.('data-leafscan')) { app.leaf.setScanShielded(t.checked); this.render(); return; }
     if (t.hasAttribute?.('data-backed')) { this.f.backed = t.checked; this.render(); return; }
     if (t.id === 'autoLockSel') { app.vault.setAutoLock(t.value); app.lock.refreshSession(); this.toast(`Auto-lock: ${t.selectedOptions[0].text}`); return; }
     if (t.hasAttribute?.('data-sharekeep')) { if (this.app.approvals?.active) this.app.approvals.active.remember = t.checked; this.render(); return; }
@@ -180,13 +178,6 @@ export class Controller {
       if (d.set === 'fee' && d.val === 'custom') $('#feeCustom')?.focus();
       return true;
     }
-    if (d.leafself) { f.leafTo = d.leafself === 'shielded' ? account.shieldAddr() : account.pubAddr(); state.status.leaf = null; this.render(); return true; }
-    if (t.hasAttribute('data-leafrefresh')) { app.leaf.refresh(true); this.render(); return true; }
-    if (t.hasAttribute('data-leafback')) { state.leafSend = { stage: 'form' }; state.status.leaf = null; this.render(); return true; }
-    if (t.hasAttribute('data-leafmax')) {
-      const l = app.leaf, m = f.leafFrom === 'shielded' ? l.maxShieldedOnce() : l.available('public');
-      f.leafAmt = m > 0n ? fmtLeaf(m).replace(/,/g, '') : ''; this.render(); return true;
-    }
     if (t.hasAttribute('data-fillself')) { f.sendTo = account.shieldAddr(); this.render(); return true; }
     if (d.max) { const m = app.coins.maxSendable(state.view === 'shield' ? 'public' : d.max, app.feeRate()); f.sendAmount = m ? fmtBtc(m) : ''; this.render(); return true; }
     if (t.hasAttribute('data-reviewback')) { state.send = { stage: 'form' }; this.render(); return true; }
@@ -247,7 +238,7 @@ export class Controller {
       this.toast('Checking with ord…');
       const r = await app.coins.unlockSmall(c);
       this.render();
-      this.toast({ freed: 'Unlocked: Send can use it now', inscription: 'ord found an inscription or rune on it. It stays protected.', leaf: 'This coin holds LEAF. It stays protected.', unchecked: "ord didn't answer. Try again in a minute." }[r], 3200);
+      this.toast({ freed: 'Unlocked: Send can use it now', inscription: 'ord found an inscription or rune on it. It stays protected.', unchecked: "ord didn't answer. Try again in a minute." }[r], 3200);
       return true;
     }
     if (d.rescan === 'stop') { app.sync.stopHistory(); this.toast('History scan stopped'); this.render(); return true; }
@@ -298,7 +289,6 @@ export class Controller {
     if (t.closest('#nav') && d.go === 'mint' && ['send', 'transfer'].includes(f.mintMode)) { f.mintMode = 'mint'; state.mint = { stage: 'form' }; }
     if (d.go === 'shield') f.sendAmount = '';
     if (d.reset || d.go === 'ordinals') { if (state.ord?.done || d.go === 'ordinals') state.ord = {}; state.status.ord = null; }
-    if (d.go === 'leaf') { if (d.leafside) f.leafFrom = d.leafside; state.leafSend = { stage: 'form' }; state.status.leaf = null; }
     if (d.go === 'mint' && f.mintMode === 'send') f.mintMode = 'mint';
     state.view = d.go;
     if (d.go === 'settings') app.sites.loadSites().then(() => this.render());
@@ -449,18 +439,6 @@ export class Controller {
           const found = await app.ecash.restore();
           state.status.ecmint = [found ? `Found ${found.toLocaleString('en-US')} sats of ecash.` : 'Nothing new found. Your ecash is all here.', 'ok'];
         } catch (err) { state.status.ecmint = [friendly(err.message), 'err']; } finally { state.busy = false; this.render(); }
-        break;
-      }
-      case 'btnLeafReview':
-        f.poisonOk = false;
-        state.status.leaf = ['Building…', '']; this.render();
-        state.leafSend = { stage: 'review', built: await app.leaf.build({ from: f.leafFrom === 'shielded' ? 'shielded' : 'public', to: f.leafTo, amount: f.leafAmt, rate: app.feeRate() }) };
-        state.status.leaf = null; this.render(); break;
-      case 'btnLeafConfirm': {
-        const b = state.leafSend.built;
-        state.busy = true; this.render();
-        try { await app.leaf.confirm(b); state.leafSend = { stage: 'done', built: b }; f.leafAmt = ''; f.leafTo = ''; }
-        finally { state.busy = false; this.render(); }
         break;
       }
       case 'btnConfirmSend': await this.confirmSend(); break;

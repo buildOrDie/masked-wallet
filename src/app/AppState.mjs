@@ -8,7 +8,7 @@ export const FORM_DEFAULTS = {
   mintTick: '', mintAmt: '', mintTo: 'self', mintOther: '', mintFrom: 'public', mintMode: 'mint',
   depTick: '', depMax: '21000000', depLim: '1000', depFrom: 'public', depResTo: 'shielded', depWho: 'self', recTick: '', recSalt: '',
   tsTick: '', tsTo: '', tsAmt: '', tsFrom: 'public', trTick: '', trAmt: '', trFrom: 'public',
-  coinFilter: 'all', scanText: '', calcRecips: '', relayText: '', leafFrom: 'public', leafTo: '', leafAmt: '', poisonOk: false,
+  coinFilter: 'all', scanText: '', calcRecips: '', relayText: '', poisonOk: false,
   ecMode: '', ecMint: '', ecVia: '', ecFrom: 'public', ecAmt: '', ecLock: '', ecToken: '', ecInvoice: '', ecNewMint: '', ecLockOk: false,
   ordSide: 'all', ordTo: '',
   sendMode: 'send', dropText: '', dropEach: '1000', dropFrom: 'public',
@@ -33,7 +33,6 @@ export class AppState {
     this.send = { stage: 'form' };   // form | review | done, with the built transaction
     this.mint = { stage: 'form' };
     this.drop = { stage: 'form' };   // Send → Airdrop
-    this.leafSend = { stage: 'form' }; // LEAF (CRC-20): form | review | done
     /** @type {{ sent?: any, quote?: any, pay?: any, btc?: any }} Ecash: the token just made, the open invoice, the payment or BTC top-up under review */
     this.ecash = {};
     /** @type {{ sel?: string, built?: any, done?: any }} Ordinals: the inscription on show, the send under review, the send just made */
