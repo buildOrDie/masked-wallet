@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.55
+- RGB: engine has recover by TX ID again (lost in 2.32.51); auto-recover now works
+
 ## 2.32.54
 - RGB: lost Instant purchases come back on their own (daily full scan, market asked about bare seal outputs)
 
