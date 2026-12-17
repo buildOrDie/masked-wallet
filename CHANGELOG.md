@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.54
+- RGB: lost Instant purchases come back on their own (daily full scan, market asked about bare seal outputs)
+
 ## 2.32.53
 - RGB: recover by TX ID scans the whole wallet when a bought output is unseen, then retries
 - RGB: recover asks the market again when it misses an answer; failures show their reason
