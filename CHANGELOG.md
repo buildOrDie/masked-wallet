@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.56
+- RGB: recovered purchases stay on the purchase list, so the next refresh accepts them; retried after an hour
+
 ## 2.32.55
 - RGB: engine has recover by TX ID again (lost in 2.32.51); auto-recover now works
 

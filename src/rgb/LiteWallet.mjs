@@ -3361,8 +3361,10 @@ export class LiteWallet {
       .filter((t) => /^[0-9a-f]{64}$/.test(t) && !asked(t)))].slice(0, max);
     if (!txids.length) return [];
     // asked once each (no retries): most such outputs aren't market purchases, and this runs in the background
-    const res = await this.recoverPurchasesByTxids(soldUrl, txids, { fetchFn, tries: 1 });
-    for (const t of txids) store.set(`lost:${t}`, { at: now });
+    const res = await this.recoverPurchasesByTxids(soldUrl, txids, { fetchFn, tries: 1, store });
+    // not a market purchase: asked again in a day; recovered: checked again in an hour, in case the transfer was refused
+    const got = new Set(res.recovered.map((r) => r.txid));
+    for (const t of txids) store.set(`lost:${t}`, { at: got.has(t) ? now - DAY + 3_600_000 : now });
     if (res.recovered.length) console.info('[MASKED] Lost purchases recovered', res.recovered.length);
     return res.recovered.map((r) => ({ txid: r.txid, assetId: r.assetId }));
   }
@@ -3438,7 +3440,7 @@ export class LiteWallet {
    * @param {string} soldUrl the market's sold listings by TX (…/<txid>)
    * @param {string} txid the purchase transaction ID
    */
-  async recoverPurchaseByTxid(soldUrl, txid, { fetchFn = fetch, doRefresh = true, have = null, tries = 3 } = {}) {
+  async recoverPurchaseByTxid(soldUrl, txid, { fetchFn = fetch, doRefresh = true, have = null, tries = 3, store = null } = {}) {
     const t = String(txid || '').trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(t)) throw new Error('Enter the purchase transaction ID (64 hex characters).');
     if (!soldUrl || typeof this.wallet?.recoverWitnessPurchase !== 'function' || typeof this.lib.WasmWallet?.completePresignedConsignment !== 'function') {
@@ -3470,7 +3472,14 @@ export class LiteWallet {
     const media = Array.isArray(sold.media) && sold.media.length ? listingMedia({ media: sold.media }) : [];
     for (const m of media) this.wallet.addMediaFile(unb64(m.data));
     // stage the receive for the owned output; the refresh validates and assigns it (and settles once confirmed)
-    await this.wallet.recoverWitnessPurchase(online, t, INSTANT_SEAL_OUTPUT, script, this.transport, completed);
+    const rid = String(await this.wallet.recoverWitnessPurchase(online, t, INSTANT_SEAL_OUTPUT, script, this.transport, completed) || '');
+    // 2.32.56: a purchase of this wallet, for good. The engine matches a bought seal without its blinding only for
+    // receives in its purchase list, and that list is set again (expectPurchases) by other recoveries and on every
+    // open: without this, the recovered receive dropped out of it and the next refresh refused the transfer.
+    if (rid) {
+      this.expectPurchases([...this.purchases, rid]);
+      store?.set(`recovered:${t}`, { role: 'buyer', recovered: true, recipientId: rid, txid: t, assetId, posted: true, at: Date.now() });
+    }
     if (doRefresh) { try { await this.wallet.refresh(online, null, [], false); } catch { /* assigned on the next refresh */ } await this.save(); }
     return { txid: t, assetId, status: 'recovered' };
   }
@@ -3482,7 +3491,7 @@ export class LiteWallet {
    * @param {string} soldUrl the market's sold listings by TX
    * @param {string[]} txids the purchase transaction IDs
    */
-  async recoverPurchasesByTxids(soldUrl, txids, { fetchFn = fetch, tries = 3 } = {}) {
+  async recoverPurchasesByTxids(soldUrl, txids, { fetchFn = fetch, tries = 3, store = null } = {}) {
     const list = [...new Set((Array.isArray(txids) ? txids : []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => /^[0-9a-f]{64}$/.test(x)))];
     if (!list.length) throw new Error('Paste one or more purchase transaction IDs (64 hex characters each).');
     // the NFTs this wallet already holds: those txids are reported as "already in your wallet", not as failures
@@ -3493,7 +3502,7 @@ export class LiteWallet {
       const unseen = [];
       for (const t of ids) {
         try {
-          const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have, tries });
+          const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have, tries, store });
           (res.status === 'present' ? already : recovered).push(res);
         } catch (e) {
           const msg = String(e?.message || e);
@@ -3514,7 +3523,14 @@ export class LiteWallet {
       failed.push(...unseen);
     }
     // one refresh validates and assigns everything staged above, instead of one per purchase
-    if (recovered.length) { try { await this.wallet.refresh(this.requireOnline(), null, [], false); } catch { /* assigned on the next refresh */ } await this.save(); }
+    if (recovered.length) {
+      try {
+        const r = plain(await this.wallet.refresh(this.requireOnline(), null, [], false)) || {};
+        // 2.32.56: say why a recovered transfer was refused, for support
+        for (const [idx, x] of Object.entries(r)) if (x?.failure) console.warn('[MASKED recover] refresh', idx, JSON.stringify(x.failure).slice(0, 300));
+      } catch (e) { console.warn('[MASKED recover] refresh', String(e?.message || e)); }
+      await this.save();
+    }
     return { recovered, already, notMine, failed };
   }
   /** @type {Set<string>} */

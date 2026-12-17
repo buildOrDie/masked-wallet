@@ -174,7 +174,7 @@ export class SignetWallet {
   async recoverPurchasesByTxids(txids) {
     if (typeof this.wallet?.recoverPurchasesByTxids !== 'function') throw new Error('This version can\'t recover purchases by transaction ID. Update MASKED.');
     if (!this.profile?.nftSold) throw new Error('No market is configured for this wallet.');
-    return this.mutate((w) => w.recoverPurchasesByTxids(this.profile.nftSold, txids));
+    return this.mutate((w) => w.recoverPurchasesByTxids(this.profile.nftSold, txids, { store: this.instantStore() }));
   }
   async recoverNfts(sources, onStep = (/** @type {any[]} */ ..._a) => {}) {
     const net = this.profile.id, added = new Map(), waiting = new Map();

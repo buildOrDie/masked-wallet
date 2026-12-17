@@ -102,3 +102,18 @@ test('2.32.53: a market that misses one answer is asked again', async () => {
   assert.deepEqual(res.recovered.map((r) => r.txid), [G]);
   assert.deepEqual(staged, [G]);
 });
+
+test('2.32.56: a recovered receive stays in the engine purchase list and is kept for the next open', async () => {
+  const H = T('7');
+  const { w, fetchFn } = wallet({ soldByTxid: { [H]: sold(H, 'rgb:new') } });
+  let presigned = [];
+  w.wallet.recoverWitnessPurchase = async () => 'rid-recovered';
+  w.wallet.setPresignedReceives = (ids) => { presigned = ids; };
+  const m = new Map(); const store = { get: (k) => m.get(k), set: (k, v) => m.set(k, v) };
+  await w.recoverPurchasesByTxids('https://market/sold', [H], { fetchFn, store });
+  assert.ok(presigned.includes('rid-recovered'), 'the engine matches its seal as a purchase');
+  w.expectPurchases([...w.purchases, 'rid-other']); // another recovery sets the list again
+  assert.ok(presigned.includes('rid-recovered'), 'still there after the list is set again');
+  const e = m.get(`recovered:${H}`);
+  assert.equal(e.role, 'buyer'); assert.equal(e.recipientId, 'rid-recovered'); // what the next open puts back in the list
+});
