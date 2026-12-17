@@ -3044,7 +3044,7 @@ index a3a9f46..f7f57bc 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..72dc90f 100644
+index ca96b4a..0a2dde0 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -3735,7 +3735,23 @@ index ca96b4a..72dc90f 100644
          updated_batch_transfer.txid = ActiveValue::Set(Some(txid.clone()));
  
          let utxo_idx = match transfer.recipient_type {
-@@ -5805,17 +6094,23 @@ impl Wallet {
+@@ -5338,8 +5627,14 @@ impl Wallet {
+         // release the stock before awaiting the proxy
+         drop(runtime);
+ 
++        // MASKED: a purchase recovered from the market (recover_witness_purchase) has no operation on any proxy: its
++        // transfer ID is its recipient ID, which a proxy refuses ("Invalid transfer_id"), and that refusal rolled the
++        // assignment back. Its TX is already on chain: like a mint, nothing to ACK, wait for its confirmations.
++        let recovered = transfer.recipient_id.as_deref().is_some_and(|rid| {
++            self.presigned_receives.contains(rid) && data.transfer_id == rid
++        });
+         // a mint has no operation on the sender proxy and its lock is final: wait for its TX
+-        if is_mint {
++        if is_mint || recovered {
+             let mut updated_transfer: DbTransferActMod = transfer.clone().into();
+             updated_transfer.ack = ActiveValue::Set(Some(true));
+             self.database.update_transfer(&mut updated_transfer)?;
+@@ -5805,17 +6100,23 @@ impl Wallet {
                      details: s!("consignment not found in memory"),
                  })?
                  .clone();
@@ -3762,7 +3778,7 @@ index ca96b4a..72dc90f 100644
                  let txo = self.database.get_txo(&outpoint)?.expect("txo must exist");
                  let mut txo: DbTxoActMod = txo.into();
                  txo.pending_witness = ActiveValue::Set(false);
-@@ -6147,6 +6442,11 @@ impl Wallet {
+@@ -6147,6 +6448,11 @@ impl Wallet {
                  .retain(|t| batch_transfers_ids.contains(&t.idx));
          };
          db_data.batch_transfers.retain(|t| t.waiting());
@@ -3774,7 +3790,7 @@ index ca96b4a..72dc90f 100644
  
          let mut refresh_result = HashMap::new();
          for transfer in db_data.batch_transfers.clone().into_iter() {
-@@ -6446,7 +6746,7 @@ impl Wallet {
+@@ -6446,7 +6752,7 @@ impl Wallet {
          skip_sync: bool,
      ) -> Result<bool, Error> {
          if !skip_sync {
@@ -3783,7 +3799,7 @@ index ca96b4a..72dc90f 100644
          }
  
          let mut db_data = self.database.get_db_data(false)?;
-@@ -6593,6 +6893,7 @@ impl Wallet {
+@@ -6593,6 +6899,7 @@ impl Wallet {
                  }
              }
              (Assignment::LinkRight, AssetSchema::Ifa | AssetSchema::Bfa) => {}
@@ -3791,7 +3807,7 @@ index ca96b4a..72dc90f 100644
              _ => {
                  return Err(Error::InvalidAssignment);
              }
-@@ -7044,6 +7345,7 @@ impl Wallet {
+@@ -7044,6 +7351,7 @@ impl Wallet {
      #[allow(clippy::too_many_arguments)]
      async fn post_transfer_data(
          &self,
@@ -3799,7 +3815,7 @@ index ca96b4a..72dc90f 100644
          recipients: &mut [LocalRecipient],
          consignment: &[u8],
          sender_sk: &SigningKey,
-@@ -7052,7 +7354,14 @@ impl Wallet {
+@@ -7052,7 +7360,14 @@ impl Wallet {
          consignment_hash: &str,
          batch: bool,
      ) -> Result<(), Error> {
@@ -3814,7 +3830,7 @@ index ca96b4a..72dc90f 100644
              let recipient_id = &recipient.recipient_id;
              let recipient_vk = verifying_key_from_bytes(&recipient.public_key)?;
              let derived = derive_shared(sender_sk, &recipient_vk)?;
-@@ -7130,6 +7439,29 @@ impl Wallet {
+@@ -7130,6 +7445,29 @@ impl Wallet {
                      Err(_) => continue,
                  }
  
@@ -3844,7 +3860,7 @@ index ca96b4a..72dc90f 100644
                  transport_endpoint.used = true;
                  found_valid = true;
                  break;
-@@ -7142,6 +7474,41 @@ impl Wallet {
+@@ -7142,6 +7480,41 @@ impl Wallet {
          Ok(())
      }
  
@@ -3886,7 +3902,7 @@ index ca96b4a..72dc90f 100644
      /// Complete the send operation (wasm32 async).
      ///
      /// See native [`send_end`](Wallet::send_end) for full documentation.
-@@ -7321,6 +7688,7 @@ impl Wallet {
+@@ -7321,6 +7694,7 @@ impl Wallet {
              for (asset_id, info_contents_asset) in asset_infos.iter_mut() {
                  post_result = self
                      .post_transfer_data(
@@ -3894,7 +3910,7 @@ index ca96b4a..72dc90f 100644
                          &mut info_contents_asset.recipients,
                          &consignment_bytes[asset_id],
                          &sender_sk,
-@@ -7590,31 +7958,271 @@ impl Wallet {
+@@ -7590,30 +7964,270 @@ impl Wallet {
          Ok(tx.compute_txid().to_string())
      }
  
@@ -4106,7 +4122,6 @@ index ca96b4a..72dc90f 100644
 +        }
  
 -        let known_circulating_supply = asset
--            .known_circulating_supply
 +        // the fee of one output first, then each extra output's share
 +        let build = |wallet: &mut Self, shares: &[(ScriptBuf, u64)], change: ScriptBuf| -> Result<Psbt, Error> {
 +            let mut tx_builder = wallet.bdk_wallet.build_tx();
@@ -4179,11 +4194,10 @@ index ca96b4a..72dc90f 100644
 +        }
 +
 +        let known_circulating_supply = asset
-+            .known_circulating_supply
+             .known_circulating_supply
              .unwrap()
              .parse::<u64>()
-             .unwrap();
-@@ -7782,6 +8390,7 @@ impl Wallet {
+@@ -7782,6 +8396,7 @@ impl Wallet {
              info_contents.extra_allocations,
              info_contents.change_utxo_idx,
              info_contents.btc_change,
@@ -4191,7 +4205,7 @@ index ca96b4a..72dc90f 100644
              TransferStatus::WaitingConfirmations,
              info_contents.min_confirmations,
              info_contents.expiration_timestamp,
-@@ -8119,6 +8728,7 @@ impl Wallet {
+@@ -8119,6 +8734,7 @@ impl Wallet {
                  info_contents.extra_allocations,
                  info_contents.change_utxo_idx,
                  info_contents.btc_change,
@@ -4199,7 +4213,7 @@ index ca96b4a..72dc90f 100644
                  TransferStatus::WaitingConfirmations,
                  info_contents.min_confirmations,
                  None,
-@@ -8605,6 +9215,7 @@ impl Wallet {
+@@ -8605,6 +9221,7 @@ impl Wallet {
          // follows, as the TX is signed only after the lock
          let post_result = self
              .post_transfer_data(
@@ -4207,7 +4221,7 @@ index ca96b4a..72dc90f 100644
                  &mut asset_infos
                      .get_mut(&asset_id)
                      .expect("saved by _prepare_transfer_psbt_wasm")
-@@ -8838,7 +9449,7 @@ impl Wallet {
+@@ -8838,7 +9455,7 @@ impl Wallet {
          self.check_online(online)?;
  
          if !skip_sync {
@@ -4216,7 +4230,7 @@ index ca96b4a..72dc90f 100644
              self.flush().await?;
          }
  
-@@ -9321,6 +9932,7 @@ mod send_end_tests {
+@@ -9321,6 +9938,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: None,
@@ -4224,7 +4238,7 @@ index ca96b4a..72dc90f 100644
          };
          let db = DbBatchTransfer {
              idx: 1,
-@@ -9427,6 +10039,7 @@ mod send_end_tests {
+@@ -9427,6 +10045,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: Some(s!("rpc://127.0.0.1:1")),
@@ -4232,7 +4246,7 @@ index ca96b4a..72dc90f 100644
          }
      }
  
-@@ -10024,6 +10637,351 @@ mod send_end_tests {
+@@ -10024,6 +10643,351 @@ mod send_end_tests {
          assert!(kept.signed_psbt.is_none());
      }
  
@@ -4584,7 +4598,7 @@ index ca96b4a..72dc90f 100644
      #[test]
      fn update_or_save_transfers_updates_outgoing_batch() {
          let (wallet, _) = setup();
-@@ -10051,6 +11009,7 @@ mod send_end_tests {
+@@ -10051,6 +11015,7 @@ mod send_end_tests {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  None,
@@ -4592,7 +4606,7 @@ index ca96b4a..72dc90f 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -12074,3 +13033,1707 @@ mod bfa_tests {
+@@ -12074,3 +13039,1707 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }

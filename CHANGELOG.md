@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.57
+- RGB: recovered purchases settle: no ACK to a transfer server that never had the operation (proxy refused it, assignment rolled back)
+
 ## 2.32.56
 - RGB: recovered purchases stay on the purchase list, so the next refresh accepts them; retried after an hour
 
