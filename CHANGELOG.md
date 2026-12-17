@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.58
+- RGB: transfers a refresh can't finish are logged with their reason; sent NFTs show 1, not 0
+
 ## 2.32.57
 - RGB: recovered purchases settle: no ACK to a transfer server that never had the operation (proxy refused it, assignment rolled back)
 

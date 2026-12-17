@@ -38,7 +38,8 @@ const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 
 
 /** Status words for a transfer, from the person's side. */
 const STATUS = { WaitingCounterparty: 'Waiting for the other wallet', WaitingConfirmations: 'Waiting for a block', Settled: '', Failed: 'Failed' };
-const fungible = (x) => Number(x?.Fungible ?? x?.amount ?? 0);
+// an NFT's assignment carries no amount: it counts as 1 (it showed "−0" on a sent NFT)
+const fungible = (x) => (x === 'NonFungible' || (x && typeof x === 'object' && 'NonFungible' in x) ? 1 : Number(x?.Fungible ?? x?.amount ?? 0));
 /** One transfer as { label, sign, amount, note, txid }; open invoices that never got paid are left out. */
 export function historyRow(t, a, r) {
   const kind = String(t.kind || '');

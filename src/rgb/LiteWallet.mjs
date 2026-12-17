@@ -404,7 +404,22 @@ export class LiteWallet {
     }
     const r = await this.wallet.refresh(this.requireOnline(), null, [], false);
     await this.save();
-    return plain(r);
+    const out = plain(r);
+    // 2.32.58: a transfer the refresh couldn't finish is rolled back and tried again on the next one, silently. Say
+    // which and why (the engine's own log is off), so a transfer stuck on every refresh shows its reason to support.
+    try {
+      for (const [idx, x] of Object.entries(out || {})) {
+        if (!x?.failure) continue;
+        this.refreshFailures.set(Number(idx), { at: Date.now(), reason: JSON.stringify(x.failure).slice(0, 300) });
+        console.warn('[MASKED] RGB transfer not finished', idx, JSON.stringify(x.failure).slice(0, 300));
+      }
+    } catch { /* nothing to say */ }
+    return out;
+  }
+  /** 2.32.58: the last refresh failure of each transfer (batch index → { at, reason }), for support. */
+  get refreshFailures() {
+    const self = /** @type {any} */ (this);
+    return (self._refreshFailures ||= new Map());
   }
   /**
    * Why `amount` (base units) of a token can't be sent right now, or '' when it can: only tokens on settled outputs
