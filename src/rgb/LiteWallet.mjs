@@ -3336,6 +3336,37 @@ export class LiteWallet {
     return n;
   }
   /**
+   * 2.32.54: Instant purchases this wallet lost every record of (an older backup, another copy of the wallet, a state
+   * saved before the buy): no invoice waits for them, so nothing above finds them. What's left is on chain: a bare
+   * 330-sat output of this wallet at output 2 of some transaction, holding nothing the wallet knows of. Once a day the
+   * wallet scans every address it could own (a plain sync only checks the ones its state remembers), then asks the
+   * market about each such output's TX and recovers what the market sold there, as Recover by transaction ID does. An
+   * output already asked about is asked again only after a day; the transfer is checked from scratch as on arrival.
+   * @param {{ get: (k: string) => any, set: (k: string, v: any) => void }} store
+   * @returns {Promise<Array<{ txid: string, assetId: string }>>} the purchases recovered
+   */
+  async recoverLostPurchases(store, soldUrl, { fetchFn = fetch, now = Date.now(), max = 10 } = {}) {
+    if (!soldUrl || typeof this.wallet?.recoverWitnessPurchase !== 'function' || typeof this.wallet?.listUnspents !== 'function') return [];
+    const DAY = 86_400_000;
+    if (now - Number(store.get('lostScan:at')?.at || 0) > DAY) {
+      try { await this.syncWallet({ full: true }); } catch (e) { console.warn('[MASKED] lost purchases: full scan', String(e?.message || e)); return []; }
+      store.set('lostScan:at', { at: now });
+    }
+    let unspents = [];
+    try { unspents = plain(this.wallet.listUnspents(false)) || []; } catch { return []; }
+    const asked = (t) => now - Number(store.get(`lost:${t}`)?.at || 0) < DAY;
+    const txids = [...new Set(unspents
+      .filter((u) => !(u.rgbAllocations || []).length && Number(u.utxo?.outpoint?.vout) === INSTANT_SEAL_OUTPUT && Number(u.utxo?.btcAmount ?? 0) === INSTANT_SEAL_SATS)
+      .map((u) => String(u.utxo.outpoint.txid).toLowerCase())
+      .filter((t) => /^[0-9a-f]{64}$/.test(t) && !asked(t)))].slice(0, max);
+    if (!txids.length) return [];
+    // asked once each (no retries): most such outputs aren't market purchases, and this runs in the background
+    const res = await this.recoverPurchasesByTxids(soldUrl, txids, { fetchFn, tries: 1 });
+    for (const t of txids) store.set(`lost:${t}`, { at: now });
+    if (res.recovered.length) console.info('[MASKED] Lost purchases recovered', res.recovered.length);
+    return res.recovered.map((r) => ({ txid: r.txid, assetId: r.assetId }));
+  }
+  /**
    * 2.32.37: Instant purchases whose transfer never reached this wallet. The purchase TX paid and put the tokens on this
    * wallet's output 2, but the wallet never posted the listing's transfer to its own invoice: the window that bought
    * was closed first, or this browser's record of the purchase was lost (another copy of the wallet, a cleared or new
@@ -3407,7 +3438,7 @@ export class LiteWallet {
    * @param {string} soldUrl the market's sold listings by TX (…/<txid>)
    * @param {string} txid the purchase transaction ID
    */
-  async recoverPurchaseByTxid(soldUrl, txid, { fetchFn = fetch, doRefresh = true, have = null } = {}) {
+  async recoverPurchaseByTxid(soldUrl, txid, { fetchFn = fetch, doRefresh = true, have = null, tries = 3 } = {}) {
     const t = String(txid || '').trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(t)) throw new Error('Enter the purchase transaction ID (64 hex characters).');
     if (!soldUrl || typeof this.wallet?.recoverWitnessPurchase !== 'function' || typeof this.lib.WasmWallet?.completePresignedConsignment !== 'function') {
@@ -3416,9 +3447,9 @@ export class LiteWallet {
     const online = this.requireOnline();
     // 2.32.53: the market can miss an answer for a moment (a restart, a busy engine): ask up to 3 times before giving up
     let r = null;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < tries; i++) {
       try { r = await fetchFn(`${soldUrl}/${encodeURIComponent(t)}`); if (r.ok) break; } catch { r = null; }
-      if (i < 2) await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+      if (i < tries - 1) await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
     }
     if (!r?.ok) throw new Error('No purchase for that transaction ID on the market.');
     const sold = await r.json();
@@ -3451,7 +3482,7 @@ export class LiteWallet {
    * @param {string} soldUrl the market's sold listings by TX
    * @param {string[]} txids the purchase transaction IDs
    */
-  async recoverPurchasesByTxids(soldUrl, txids, { fetchFn = fetch } = {}) {
+  async recoverPurchasesByTxids(soldUrl, txids, { fetchFn = fetch, tries = 3 } = {}) {
     const list = [...new Set((Array.isArray(txids) ? txids : []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => /^[0-9a-f]{64}$/.test(x)))];
     if (!list.length) throw new Error('Paste one or more purchase transaction IDs (64 hex characters each).');
     // the NFTs this wallet already holds: those txids are reported as "already in your wallet", not as failures
@@ -3462,7 +3493,7 @@ export class LiteWallet {
       const unseen = [];
       for (const t of ids) {
         try {
-          const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have });
+          const res = await this.recoverPurchaseByTxid(soldUrl, t, { fetchFn, doRefresh: false, have, tries });
           (res.status === 'present' ? already : recovered).push(res);
         } catch (e) {
           const msg = String(e?.message || e);

@@ -272,6 +272,14 @@ export class SignetWallet {
           if (got.length) console.info('[MASKED] Purchases that never arrived, posted again', got.length);
         } catch (e) { console.warn('[MASKED] Purchases that never arrived', e); }
       }
+      // 2.32.54: purchases this wallet lost every record of: found on chain (a full scan a day) and recovered (every 30 minutes)
+      if (typeof wallet.recoverLostPurchases === 'function' && this.profile?.nftSold && Date.now() - (this.lostAt || 0) > 1_800_000) {
+        this.lostAt = Date.now();
+        try {
+          const got = await wallet.recoverLostPurchases(this.instantStore(), this.profile.nftSold);
+          if (got.length) console.info('[MASKED] Lost purchases recovered', got.length);
+        } catch (e) { console.warn('[MASKED] Lost purchases', e); }
+      }
       // receives waiting for data for over a day: asked about hourly (and on a full refresh), not every time
       const all = full || Date.now() - (this.staleAt || 0) > 3600_000;
       if (all) this.staleAt = Date.now();
