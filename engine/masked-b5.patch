@@ -3044,7 +3044,7 @@ index a3a9f46..f7f57bc 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..0a2dde0 100644
+index ca96b4a..c65879d 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -3476,7 +3476,28 @@ index ca96b4a..0a2dde0 100644
                  TransferStatus::Initiated,
                  min_confirmations,
                  expiration_timestamp,
-@@ -4362,7 +4570,8 @@ impl Wallet {
+@@ -4131,13 +4339,16 @@ impl Wallet {
+                 return Ok(None);
+             }
+         };
+-        let mut pending: Vec<String> = transfers
++        // MASKED: a transfer already marked retrieved is asked for too (after the pending ones). This
++        // receive is still waiting, so this wallet doesn't have it: its copy was lost after it told
++        // the proxy it had it. A proxy that keeps retrieved data until the invoice expires serves it
++        // again; one that deleted it answers with an error and the transfer is skipped as before.
++        let mut pending: Vec<(bool, String)> = transfers
+             .into_iter()
+-            .filter(|(_, state)| *state == ProxyTransferState::Pending)
+-            .map(|(tid, _)| tid)
++            .map(|(tid, state)| (state != ProxyTransferState::Pending, tid))
+             .collect();
+         pending.sort();
+-        for tid in pending {
++        for (_, tid) in pending {
+             let result = match self._get_consignment_async(proxy_url, &tid).await {
+                 Err(Error::NoConsignment) => continue,
+                 Err(e) => return Err(e),
+@@ -4362,7 +4573,8 @@ impl Wallet {
      }
  
      /// Fetch the media of a contract from the proxy and check it against the contract. Return
@@ -3486,7 +3507,7 @@ index ca96b4a..0a2dde0 100644
      #[allow(clippy::too_many_arguments)]
      async fn _contract_media_verified(
          &self,
-@@ -4373,9 +4582,22 @@ impl Wallet {
+@@ -4373,9 +4585,22 @@ impl Wallet {
          recipient_seed: &[u8],
          seed: &[u8; 32],
          sender_vk: &VerifyingKey,
@@ -3510,7 +3531,7 @@ index ca96b4a..0a2dde0 100644
              AssetSchema::Nia => {
                  let contract_data = runtime.consignment_data(valid_contract)?;
                  let contract = NiaWrapper::with(contract_data);
-@@ -4400,6 +4622,14 @@ impl Wallet {
+@@ -4400,6 +4625,14 @@ impl Wallet {
          };
          for attachment in attachments {
              let digest = hex::encode(attachment.digest);
@@ -3525,7 +3546,7 @@ index ca96b4a..0a2dde0 100644
              // on wasm32, skip media file storage (no filesystem): the media is fetched
              // and checked against the digest in the contract
              let derived = derive_shared(&ed25519_from_seed(seed), sender_vk)?;
-@@ -4412,26 +4642,27 @@ impl Wallet {
+@@ -4412,26 +4645,27 @@ impl Wallet {
                      self.logger,
                      "Cannot find the media file but the contract defines one"
                  );
@@ -3564,7 +3585,7 @@ index ca96b4a..0a2dde0 100644
      }
  
      /// Validate what a consignment pays and its history. `None` means refuse the consignment.
-@@ -4468,7 +4699,7 @@ impl Wallet {
+@@ -4468,7 +4702,7 @@ impl Wallet {
              AssetSchema::Bfa => BfaWrapper::with(runtime.consignment_data(&valid_consignment)?)
                  .reject_list()
                  .map(RejectListSource::from),
@@ -3573,7 +3594,7 @@ index ca96b4a..0a2dde0 100644
          };
          if let Some(source) = &reject_list_source {
              let (reject_opouts, allow_opouts) = self._get_reject_list_async(source).await?;
-@@ -4723,6 +4954,22 @@ impl Wallet {
+@@ -4723,6 +4957,22 @@ impl Wallet {
                  &data.consignment_hash,
              ) {
                  Ok(bytes) => {
@@ -3596,7 +3617,7 @@ index ca96b4a..0a2dde0 100644
                      self.received_consignments
                          .insert(recipient_id.clone(), bytes);
                  }
-@@ -4871,7 +5118,14 @@ impl Wallet {
+@@ -4871,7 +5121,14 @@ impl Wallet {
                  .await;
          };
          let blinding = derive_shared(&ed25519_from_seed(&seed), &sender_vk)?.seal_blinding;
@@ -3612,7 +3633,7 @@ index ca96b4a..0a2dde0 100644
          let spent = Self::known_spent_opouts(&consignment);
          let mut payments: Vec<_> = self.find_payments(&consignment, &matcher, &spent).collect();
          if payments.len() != 1 {
-@@ -4904,7 +5158,10 @@ impl Wallet {
+@@ -4904,7 +5161,10 @@ impl Wallet {
          let witness_id = paying_bundle.witness_id();
          let txid = witness_id.to_string();
  
@@ -3624,7 +3645,7 @@ index ca96b4a..0a2dde0 100644
              error!(
                  self.logger,
                  "Consignment pays this recipient {} allocations, refusing it",
-@@ -5150,7 +5407,8 @@ impl Wallet {
+@@ -5150,7 +5410,8 @@ impl Wallet {
                          // the proxy can delete the media before the mint settles: verify it now
                          if asset_transfer.asset_id.is_none()
                              && self.database.check_asset_exists(asset_id.clone()).is_err()
@@ -3634,7 +3655,7 @@ index ca96b4a..0a2dde0 100644
                                  ._contract_media_verified(
                                      &runtime,
                                      &valid_consignment.into_valid_contract(),
-@@ -5161,15 +5419,17 @@ impl Wallet {
+@@ -5161,15 +5422,17 @@ impl Wallet {
                                      &sender_vk,
                                  )
                                  .await?
@@ -3661,7 +3682,7 @@ index ca96b4a..0a2dde0 100644
                          }
                          self.received_mints.insert(recipient_id, mint.clone());
                      }
-@@ -5218,8 +5478,8 @@ impl Wallet {
+@@ -5218,8 +5481,8 @@ impl Wallet {
                  let valid_contract = valid_consignment.clone().into_valid_contract();
  
                  // a checked mint has its media verified by the check
@@ -3672,7 +3693,7 @@ index ca96b4a..0a2dde0 100644
                          ._contract_media_verified(
                              &runtime,
                              &valid_contract,
-@@ -5230,17 +5490,21 @@ impl Wallet {
+@@ -5230,17 +5493,21 @@ impl Wallet {
                              &sender_vk,
                          )
                          .await?
@@ -3703,7 +3724,7 @@ index ca96b4a..0a2dde0 100644
                  runtime
                      .import_contract(valid_contract.clone(), &chain_resolver)
                      .expect("failure importing received contract");
-@@ -5288,6 +5552,31 @@ impl Wallet {
+@@ -5288,6 +5555,31 @@ impl Wallet {
              retention_grace = Some(grace);
          }
  
@@ -3735,7 +3756,7 @@ index ca96b4a..0a2dde0 100644
          updated_batch_transfer.txid = ActiveValue::Set(Some(txid.clone()));
  
          let utxo_idx = match transfer.recipient_type {
-@@ -5338,8 +5627,14 @@ impl Wallet {
+@@ -5338,8 +5630,14 @@ impl Wallet {
          // release the stock before awaiting the proxy
          drop(runtime);
  
@@ -3751,7 +3772,7 @@ index ca96b4a..0a2dde0 100644
              let mut updated_transfer: DbTransferActMod = transfer.clone().into();
              updated_transfer.ack = ActiveValue::Set(Some(true));
              self.database.update_transfer(&mut updated_transfer)?;
-@@ -5805,17 +6100,23 @@ impl Wallet {
+@@ -5805,17 +6103,23 @@ impl Wallet {
                      details: s!("consignment not found in memory"),
                  })?
                  .clone();
@@ -3778,7 +3799,7 @@ index ca96b4a..0a2dde0 100644
                  let txo = self.database.get_txo(&outpoint)?.expect("txo must exist");
                  let mut txo: DbTxoActMod = txo.into();
                  txo.pending_witness = ActiveValue::Set(false);
-@@ -6147,6 +6448,11 @@ impl Wallet {
+@@ -6147,6 +6451,11 @@ impl Wallet {
                  .retain(|t| batch_transfers_ids.contains(&t.idx));
          };
          db_data.batch_transfers.retain(|t| t.waiting());
@@ -3790,7 +3811,7 @@ index ca96b4a..0a2dde0 100644
  
          let mut refresh_result = HashMap::new();
          for transfer in db_data.batch_transfers.clone().into_iter() {
-@@ -6446,7 +6752,7 @@ impl Wallet {
+@@ -6446,7 +6755,7 @@ impl Wallet {
          skip_sync: bool,
      ) -> Result<bool, Error> {
          if !skip_sync {
@@ -3799,7 +3820,7 @@ index ca96b4a..0a2dde0 100644
          }
  
          let mut db_data = self.database.get_db_data(false)?;
-@@ -6593,6 +6899,7 @@ impl Wallet {
+@@ -6593,6 +6902,7 @@ impl Wallet {
                  }
              }
              (Assignment::LinkRight, AssetSchema::Ifa | AssetSchema::Bfa) => {}
@@ -3807,7 +3828,7 @@ index ca96b4a..0a2dde0 100644
              _ => {
                  return Err(Error::InvalidAssignment);
              }
-@@ -7044,6 +7351,7 @@ impl Wallet {
+@@ -7044,6 +7354,7 @@ impl Wallet {
      #[allow(clippy::too_many_arguments)]
      async fn post_transfer_data(
          &self,
@@ -3815,7 +3836,7 @@ index ca96b4a..0a2dde0 100644
          recipients: &mut [LocalRecipient],
          consignment: &[u8],
          sender_sk: &SigningKey,
-@@ -7052,7 +7360,14 @@ impl Wallet {
+@@ -7052,7 +7363,14 @@ impl Wallet {
          consignment_hash: &str,
          batch: bool,
      ) -> Result<(), Error> {
@@ -3830,7 +3851,7 @@ index ca96b4a..0a2dde0 100644
              let recipient_id = &recipient.recipient_id;
              let recipient_vk = verifying_key_from_bytes(&recipient.public_key)?;
              let derived = derive_shared(sender_sk, &recipient_vk)?;
-@@ -7130,6 +7445,29 @@ impl Wallet {
+@@ -7130,6 +7448,29 @@ impl Wallet {
                      Err(_) => continue,
                  }
  
@@ -3860,7 +3881,7 @@ index ca96b4a..0a2dde0 100644
                  transport_endpoint.used = true;
                  found_valid = true;
                  break;
-@@ -7142,6 +7480,41 @@ impl Wallet {
+@@ -7142,6 +7483,41 @@ impl Wallet {
          Ok(())
      }
  
@@ -3902,7 +3923,7 @@ index ca96b4a..0a2dde0 100644
      /// Complete the send operation (wasm32 async).
      ///
      /// See native [`send_end`](Wallet::send_end) for full documentation.
-@@ -7321,6 +7694,7 @@ impl Wallet {
+@@ -7321,6 +7697,7 @@ impl Wallet {
              for (asset_id, info_contents_asset) in asset_infos.iter_mut() {
                  post_result = self
                      .post_transfer_data(
@@ -3910,7 +3931,7 @@ index ca96b4a..0a2dde0 100644
                          &mut info_contents_asset.recipients,
                          &consignment_bytes[asset_id],
                          &sender_sk,
-@@ -7590,30 +7964,270 @@ impl Wallet {
+@@ -7590,30 +7967,270 @@ impl Wallet {
          Ok(tx.compute_txid().to_string())
      }
  
@@ -4197,7 +4218,7 @@ index ca96b4a..0a2dde0 100644
              .known_circulating_supply
              .unwrap()
              .parse::<u64>()
-@@ -7782,6 +8396,7 @@ impl Wallet {
+@@ -7782,6 +8399,7 @@ impl Wallet {
              info_contents.extra_allocations,
              info_contents.change_utxo_idx,
              info_contents.btc_change,
@@ -4205,7 +4226,7 @@ index ca96b4a..0a2dde0 100644
              TransferStatus::WaitingConfirmations,
              info_contents.min_confirmations,
              info_contents.expiration_timestamp,
-@@ -8119,6 +8734,7 @@ impl Wallet {
+@@ -8119,6 +8737,7 @@ impl Wallet {
                  info_contents.extra_allocations,
                  info_contents.change_utxo_idx,
                  info_contents.btc_change,
@@ -4213,7 +4234,7 @@ index ca96b4a..0a2dde0 100644
                  TransferStatus::WaitingConfirmations,
                  info_contents.min_confirmations,
                  None,
-@@ -8605,6 +9221,7 @@ impl Wallet {
+@@ -8605,6 +9224,7 @@ impl Wallet {
          // follows, as the TX is signed only after the lock
          let post_result = self
              .post_transfer_data(
@@ -4221,7 +4242,7 @@ index ca96b4a..0a2dde0 100644
                  &mut asset_infos
                      .get_mut(&asset_id)
                      .expect("saved by _prepare_transfer_psbt_wasm")
-@@ -8838,7 +9455,7 @@ impl Wallet {
+@@ -8838,7 +9458,7 @@ impl Wallet {
          self.check_online(online)?;
  
          if !skip_sync {
@@ -4230,7 +4251,7 @@ index ca96b4a..0a2dde0 100644
              self.flush().await?;
          }
  
-@@ -9321,6 +9938,7 @@ mod send_end_tests {
+@@ -9321,6 +9941,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: None,
@@ -4238,7 +4259,7 @@ index ca96b4a..0a2dde0 100644
          };
          let db = DbBatchTransfer {
              idx: 1,
-@@ -9427,6 +10045,7 @@ mod send_end_tests {
+@@ -9427,6 +10048,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: Some(s!("rpc://127.0.0.1:1")),
@@ -4246,7 +4267,7 @@ index ca96b4a..0a2dde0 100644
          }
      }
  
-@@ -10024,6 +10643,351 @@ mod send_end_tests {
+@@ -10024,6 +10646,351 @@ mod send_end_tests {
          assert!(kept.signed_psbt.is_none());
      }
  
@@ -4598,7 +4619,7 @@ index ca96b4a..0a2dde0 100644
      #[test]
      fn update_or_save_transfers_updates_outgoing_batch() {
          let (wallet, _) = setup();
-@@ -10051,6 +11015,7 @@ mod send_end_tests {
+@@ -10051,6 +11018,7 @@ mod send_end_tests {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  None,
@@ -4606,7 +4627,42 @@ index ca96b4a..0a2dde0 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -12074,3 +13039,1707 @@ mod bfa_tests {
+@@ -10444,6 +11412,34 @@ mod send_end_tests {
+         genuine.assert();
+     }
+ 
++    #[test]
++    fn find_invoice_transfer_downloads_a_retrieved_transfer_again() {
++        let (wallet, _) = setup();
++        let mut server = mockito::Server::new();
++        let invoice = invoice_id("recipient", &hex::encode(recipient_pubkey()));
++        let sender_pk = hex::encode(
++            ed25519_from_seed(&OPERATION_SEED)
++                .verifying_key()
++                .to_bytes(),
++        );
++        let valid = transfer_id(&invoice, &sender_pk);
++        let _list = rpc_mock(
++            &mut server,
++            "transfer.list",
++            &format!(r#"{{"jsonrpc":"2.0","id":null,"result":{{"{valid}":"retrieved"}}}}"#),
++        );
++        let body = format!(
++            r#"{{"jsonrpc":"2.0","id":null,"result":{{"consignment":"","sender_transport_endpoint":"","sender_pk":"{sender_pk}","consignment_hash":"","batch":false}}}}"#
++        );
++        let get = rpc_mock(&mut server, &format!(r#""transfer_id":"{valid}""#), &body);
++        let (tid, _) =
++            block_on(wallet.find_invoice_transfer(&server.url(), &invoice, &RECIPIENT_SEED))
++                .unwrap()
++                .unwrap();
++        assert_eq!(tid, valid);
++        get.assert();
++    }
++
+     #[test]
+     fn post_consignment_with_pow_follows_the_difficulty() {
+         let (wallet, _) = setup();
+@@ -12074,3 +13070,1707 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }

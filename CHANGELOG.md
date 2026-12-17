@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.59
+- RGB: a receive whose copy was lost after download is downloaded again from the transfer server
+
 ## 2.32.58
 - RGB: transfers a refresh can't finish are logged with their reason; sent NFTs show 1, not 0
 
