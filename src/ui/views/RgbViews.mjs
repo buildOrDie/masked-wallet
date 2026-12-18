@@ -266,8 +266,6 @@ export class RgbHome {
         <span class="bal-txt"><b class="tk">${esc(a.ticker)}</b><span>${esc(a.name)}${fut > s ? ` · <span class="pend-t">incoming</span> <b class="pend-t" translate="no">+${r.amount(a, fut - s)}</b>` : ''}</span></span>
         <span class="bal-amt"><b>${r.amount(a, s)}</b><span translate="no">${esc(a.ticker)}</span></span><span class="chev">›</span></button>`;
     };
-    // tokens on their way (the token a mint came with, say): shown above the NFTs too, so a minter sees both arrive
-    const incomingToks = list.filter((a) => { const { settled: s, future: fut } = r.bal(a); return fut > s; }).map(tokRow).join('');
     const tokRows = list.map(tokRow).join('') || `<div class="rgb-empty"><p class="muted small">No RGB tokens yet.</p>${r.isMain ? `<button class="btn ghost sm" data-rgb="receive">${I.recv}<span>Receive an RGB token</span></button>` : `<button class="btn ghost sm" data-rgb="mint">${I.mint}<span>Create an RGB token</span></button>`}</div>`;
     const tabs = cols.length ? `<div class="seg rgb-tabs" role="radiogroup">
         <button role="radio" aria-checked="${tab === 'tok'}" data-rgb="homeTab" data-rgb-arg="tok">Tokens <span class="muted">${list.length}</span></button>
@@ -276,7 +274,7 @@ export class RgbHome {
       <div class="list-h"><b>RGB${r.isMain ? ' <span class="badge">beta</span>' : ''}${RgbHome.cloudChip(r)}</b><span class="rgb-h-act"><button class="link small" data-rgb="refresh" ${r.busy ? 'disabled' : ''}>${r.busy ? r.busyLabel : r.quietRun ? 'Updating…' : r.data.cached ? 'Last saved · Refresh' : 'Refresh'}</button><button class="link small rgb-manage" data-rgb="hub">Activity & tools ›</button></span></div>
       <div class="rgb-top">${feeRow}${listingsRow(r)}</div>
       ${tabs}
-      <div class="rgb-rows">${tab === 'nft' ? incomingToks + nftRows(r, cols) : tokRows}</div>
+      <div class="rgb-rows">${tab === 'nft' ? nftRows(r, cols) : tokRows}</div>
       ${app.state.f.rgbRecover
     ? recoverByTxidBox(r)
     : `<button class="hint hint-cta rgb-recover-cta" data-rgb="showRecover"><span class="hint-ic">${I.recv}</span><span><b>Can't find an NFT you bought?</b><span>Bring it back with its transaction ID.</span></span><span class="chev">›</span></button>`}
