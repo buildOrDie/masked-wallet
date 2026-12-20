@@ -54,7 +54,8 @@ From rgb-lib-wasm after beta.4, without its format and API changes: #153 (overfl
 confirmations and input sums), #157 (Esplora retried 3 times), #262 (two panic paths), #279 (a send whose
 consignment a recipient may have is kept, its TX revoked first if the post failed), #283 (coloured outputs
 unknown to the database stay out of BTC sends), #293 (a receive whose released TX fails to broadcast is
-kept and broadcast again until the deadline), #316 (recipient amounts overflowing u64 refused).
+kept and broadcast again until the deadline), #316 (recipient amounts overflowing u64 refused). #153 without its two
+expect() in the balance: a dead pending send counting more than is left gives 0, not a panic.
 
 ## Build
 
