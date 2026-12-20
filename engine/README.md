@@ -48,6 +48,14 @@ history for when it does).
 Native tests (in `engine/build.sh`): the whole library, including `swap_`, `presigned` and `legacy_` (a snapshot
 written by beta.3's own code is converted and its token and balance checked).
 
+## Upstream fixes backported (2.32.61)
+
+From rgb-lib-wasm after beta.4, without its format and API changes: #153 (overflows in balances,
+confirmations and input sums), #157 (Esplora retried 3 times), #262 (two panic paths), #279 (a send whose
+consignment a recipient may have is kept, its TX revoked first if the post failed), #283 (coloured outputs
+unknown to the database stay out of BTC sends), #293 (a receive whose released TX fails to broadcast is
+kept and broadcast again until the deadline), #316 (recipient amounts overflowing u64 refused).
+
 ## Build
 
 On a Mac: `brew install llvm` once, Rust from [rustup.rs](https://rustup.rs), then

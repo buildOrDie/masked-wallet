@@ -1,5 +1,9 @@
 # What's new in MASKED
 
+## 2.32.61
+- RGB engine: upstream fixes backported (tokens never spent as bitcoin, sends and receives kept after a failed post or broadcast, block server retried)
+- RGB: a finished mint drops its gift and NFT data (up to 90 KB each), so the saved balances fit in browser storage again
+
 ## 2.32.60
 - RGB: tokens stay in the Tokens tab
 

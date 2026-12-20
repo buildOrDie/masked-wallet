@@ -1,8 +1,16 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 884d686..e2896b5 100644
+index 884d686..d5ae057 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -89,6 +89,7 @@ rgb-psbt-utils = { version = "=0.11.2-rc.1", default-features = false }
+@@ -67,6 +67,7 @@ time = { version = "0.3.55", default-features = false, features = ["macros", "fo
+ wasm-bindgen = "0.2"
+ wasm-bindgen-futures = "0.4"
+ web-sys = { version = "0.3", features = [
++    "AbortSignal",
+     "FormData",
+     "Blob",
+     "BlobPropertyBag",
+@@ -89,6 +90,7 @@ rgb-psbt-utils = { version = "=0.11.2-rc.1", default-features = false }
  rgb-schemas = { version = "=0.11.2-rc.1", default-features = false }
  rgb-ops = { version = "=0.11.2-rc.1", default-features = false, features = [
      "serde",
@@ -936,8 +944,274 @@ index 51b6efd..abd1c75 100644
 +    .map_err(|e| JsValue::from_str(&e.to_string()))?;
 +    to_js(&result)
 +}
+diff --git a/src/api/evm.rs b/src/api/evm.rs
+index 4ebabdf..8888522 100644
+--- a/src/api/evm.rs
++++ b/src/api/evm.rs
+@@ -218,7 +218,13 @@ impl EvmClient {
+     async fn post(&self, body: &impl Serialize) -> Result<reqwest::Response, Error> {
+         let mut retries = 0;
+         loop {
+-            let res = self.client.post(&self.rpc_url).json(body).send().await;
++            let res = self
++                .client
++                .post(&self.rpc_url)
++                .timeout(CLIENT_TIMEOUT)
++                .json(body)
++                .send()
++                .await;
+             let temporary = match &res {
+                 Ok(resp) => matches!(
+                     resp.status(),
+@@ -233,26 +239,7 @@ impl EvmClient {
+             }
+             retries += 1;
+             let pause = RPC_RETRY_PAUSE * retries;
+-            #[cfg(target_arch = "wasm32")]
+-            {
+-                // setTimeout of the global scope, so that it also works in a worker
+-                let promise = js_sys::Promise::new(&mut |resolve, _| {
+-                    let set_timeout: js_sys::Function =
+-                        js_sys::Reflect::get(&js_sys::global(), &"setTimeout".into())
+-                            .expect("setTimeout")
+-                            .into();
+-                    set_timeout
+-                        .call2(
+-                            &wasm_bindgen::JsValue::NULL,
+-                            &resolve,
+-                            &(pause.as_millis() as f64).into(),
+-                        )
+-                        .expect("setTimeout call");
+-                });
+-                let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+-            }
+-            #[cfg(not(target_arch = "wasm32"))]
+-            std::thread::sleep(pause);
++            <crate::utils::WasmSleeper as esplora_client::Sleeper>::sleep(pause).await;
+         }
+     }
+ 
+@@ -978,24 +965,20 @@ pub(crate) mod tests {
+         let slow = server
+             .mock("POST", "/")
+             .with_body_from_request(|_| {
+-                std::thread::sleep(std::time::Duration::from_millis(500));
++                std::thread::sleep(CLIENT_TIMEOUT + Duration::from_secs(1));
+                 br#"{"jsonrpc":"2.0","id":1,"result":"0x7a69"}"#.to_vec()
+             })
+             .expect(1)
+             .create();
+-        let client = EvmClient {
+-            client: reqwest::Client::builder()
+-                .timeout(std::time::Duration::from_millis(100))
+-                .build()
+-                .unwrap(),
+-            rpc_url: server.url(),
+-        };
+         let start = std::time::Instant::now();
+-        assert!(matches!(
+-            block_on(client.chain_id()),
+-            Err(Error::Network { .. })
+-        ));
+-        assert!(start.elapsed() < std::time::Duration::from_millis(500));
++        let result = block_on(EvmClient::new(&server.url()).chain_id());
++        let elapsed = start.elapsed();
++        assert!(matches!(result, Err(Error::Network { .. })), "{result:?}");
++        assert!(elapsed >= CLIENT_TIMEOUT, "{elapsed:?}");
++        assert!(
++            elapsed < CLIENT_TIMEOUT + Duration::from_secs(1),
++            "{elapsed:?}"
++        );
+         slow.assert();
+ 
+         // a request that cannot be sent is sent again, then reported
+diff --git a/src/api/mod.rs b/src/api/mod.rs
+index bda3850..faf6833 100644
+--- a/src/api/mod.rs
++++ b/src/api/mod.rs
+@@ -12,3 +12,9 @@ use super::*;
+ /// issuer chooses the source, so a longer list is refused instead of read without bound.
+ #[cfg(feature = "esplora")]
+ const MAX_REJECT_LIST_ENTRIES: u64 = 100_000;
++/// Time limit of a request to an EVM node or a reject list server. The browser has no connect
++/// timeout. Tests use a short one.
++#[cfg(all(feature = "esplora", not(test)))]
++pub(crate) const CLIENT_TIMEOUT: Duration = Duration::from_secs(120);
++#[cfg(all(feature = "esplora", test))]
++pub(crate) const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+diff --git a/src/api/proxy_v1.rs b/src/api/proxy_v1.rs
+index c18cdd5..9fca2e9 100644
+--- a/src/api/proxy_v1.rs
++++ b/src/api/proxy_v1.rs
+@@ -453,6 +453,46 @@ impl ProxyClient {
+             .map_err(Self::req_err)
+     }
+ 
++    /// upstream #279: like `call_multipart`. Sets `maybe_received` unless the connection fails.
++    /// The proxy answer does not matter: a malicious proxy can make it up.
++    async fn call_multipart_tracked<R: serde::de::DeserializeOwned>(
++        &self,
++        method: &str,
++        params_json: String,
++        file: multipart::Part,
++        maybe_received: &mut bool,
++    ) -> Result<JsonRpcResponse<R>, Error> {
++        let form = multipart::Form::new()
++            .text("method", method.to_string())
++            .text("jsonrpc", "2.0")
++            .text("id", "null")
++            .text("params", params_json)
++            .part("file", file);
++        #[cfg(not(target_arch = "wasm32"))]
++        let received_before = *maybe_received;
++        // set before the send: a cut write can drop the call after the proxy gets the request
++        *maybe_received = true;
++        let resp = self
++            .client
++            .post(&self.base_url)
++            .timeout(Duration::from_secs(READ_WRITE_TIMEOUT))
++            .multipart(form)
++            .send()
++            .await
++            .map_err(|e| {
++                // only a failed connection proves the proxy got nothing; a browser fetch error
++                // does not show it
++                #[cfg(not(target_arch = "wasm32"))]
++                if e.is_connect() {
++                    *maybe_received = received_before;
++                }
++                Self::req_err(e)
++            })?;
++        resp.json::<JsonRpcResponse<R>>()
++            .await
++            .map_err(Self::req_err)
++    }
++
+     pub(crate) async fn get_info(&self) -> Result<JsonRpcResponse<ServerInfoResponse>, Error> {
+         self.call("server.info", None::<NullRequest>).await
+     }
+@@ -508,6 +548,7 @@ impl ProxyClient {
+         consignment: &[u8],
+         pow_timestamp: &str,
+         pow_nonce: &str,
++        maybe_received: &mut bool,
+     ) -> Result<JsonRpcResponse<bool>, Error> {
+         let file_size = consignment.len();
+         let params = serde_json::to_string(&PostConsignmentParams {
+@@ -517,10 +558,11 @@ impl ProxyClient {
+             pow_nonce: pow_nonce.to_string(),
+         })
+         .expect("serializable");
+-        self.call_multipart(
++        self.call_multipart_tracked(
+             "consignment.post",
+             params,
+             multipart::Part::bytes(consignment.to_vec()).file_name("consignment"),
++            maybe_received,
+         )
+         .await
+     }
+@@ -899,8 +941,28 @@ mod tests {
+             batch: false,
+             signature: s!("00"),
+         };
+-        let data = &data;
+-        assert_proxy_errors(|c| async move { c.post_consignment(data, b"", "999", "0").await });
++        let seen = std::cell::RefCell::new(vec![]);
++        let (data, seen_ref) = (&data, &seen);
++        assert_proxy_errors(|c| async move {
++            let mut maybe_received = false;
++            let res = c
++                .post_consignment(data, b"", "999", "0", &mut maybe_received)
++                .await;
++            seen_ref.borrow_mut().push(maybe_received);
++            res
++        });
++        // upstream #279: only a failed connection proves the proxy got nothing
++        assert_eq!(*seen.borrow(), vec![false, true, true]);
++
++        // a failed connection keeps an earlier possible receipt
++        let client = ProxyClient::new("http://127.0.0.1:1").unwrap();
++        let mut maybe_received = true;
++        assert!(matches!(
++            block_on(client.post_consignment(data, b"", "999", "0", &mut maybe_received))
++                .unwrap_err(),
++            Error::Proxy { .. }
++        ));
++        assert!(maybe_received);
+     }
+ 
+     #[test]
+@@ -974,7 +1036,10 @@ mod tests {
+             signature: s!("00"),
+         };
+         let client = ProxyClient::new(&server.url()).unwrap();
+-        let res = block_on(client.post_consignment(&data, b"abc", "999", "7")).unwrap();
++        let mut maybe_received = false;
++        let res = block_on(client.post_consignment(&data, b"abc", "999", "7", &mut maybe_received))
++            .unwrap();
++        assert!(maybe_received);
+         assert_eq!(res.result, Some(true));
+         mock.assert();
+     }
+diff --git a/src/api/reject_list.rs b/src/api/reject_list.rs
+index 42bb2f5..9b7dd96 100644
+--- a/src/api/reject_list.rs
++++ b/src/api/reject_list.rs
+@@ -45,6 +45,9 @@ impl RejectListClient {
+         use wasm_bindgen::JsCast;
+         let resp = gloo_net::http::Request::get(&self.base_url)
+             .redirect(web_sys::RequestRedirect::Error)
++            .abort_signal(Some(&web_sys::AbortSignal::timeout_with_u32(
++                CLIENT_TIMEOUT.as_millis() as u32,
++            )))
+             .send()
+             .await
+             .map_err(Self::req_err)?;
+@@ -79,6 +82,7 @@ impl RejectListClient {
+     pub(crate) async fn get_reject_list(&self) -> Result<String, Error> {
+         let mut resp = reqwest::Client::builder()
+             .redirect(reqwest::redirect::Policy::none())
++            .timeout(CLIENT_TIMEOUT)
+             .build()
+             .map_err(Self::req_err)?
+             .get(&self.base_url)
+@@ -140,6 +144,33 @@ mod tests {
+                 Some(Error::RejectListService { .. })
+             ));
+         }
++
++        // a server that does not answer in time is refused
++        let mut server = mockito::Server::new();
++        let mock = server
++            .mock("GET", "/")
++            .with_body_from_request(|_| {
++                std::thread::sleep(CLIENT_TIMEOUT + Duration::from_secs(1));
++                b"".to_vec()
++            })
++            .create();
++        let start = std::time::Instant::now();
++        let result = block_on(
++            RejectListClient::new(&server.url())
++                .unwrap()
++                .get_reject_list(),
++        );
++        let elapsed = start.elapsed();
++        assert!(
++            matches!(result, Err(Error::RejectListService { .. })),
++            "{result:?}"
++        );
++        assert!(elapsed >= CLIENT_TIMEOUT, "{elapsed:?}");
++        assert!(
++            elapsed < CLIENT_TIMEOUT + Duration::from_secs(1),
++            "{elapsed:?}"
++        );
++        mock.assert();
+     }
+ 
+     #[test]
 diff --git a/src/database/enums.rs b/src/database/enums.rs
-index 94bd041..cb420e1 100644
+index 94bd041..ee7d4fc 100644
 --- a/src/database/enums.rs
 +++ b/src/database/enums.rs
 @@ -5,6 +5,8 @@ use super::*;
@@ -1003,7 +1277,22 @@ index 94bd041..cb420e1 100644
              AssetSchema::Bfa => SchemaId::from_str(SCHEMA_ID_BFA).unwrap(),
          }
      }
-@@ -415,3 +422,15 @@ mod tests {
+@@ -270,6 +277,14 @@ pub enum Assignment {
+ }
+ 
+ impl Assignment {
++    /// upstream #316
++    pub(crate) fn amount(&self) -> Option<u64> {
++        match self {
++            Self::Fungible(amt) | Self::InflationRight(amt) => Some(*amt),
++            _ => None,
++        }
++    }
++
+     #[cfg(feature = "esplora")]
+     pub(crate) fn from_opout_and_state(opout: Opout, state: &AllocatedState) -> Self {
+         match state {
+@@ -415,3 +430,15 @@ mod tests {
          }
      }
  }
@@ -1019,6 +1308,234 @@ index 94bd041..cb420e1 100644
 +        assert_eq!(id, SCHEMA_ID_UDA);
 +    }
 +}
+diff --git a/src/database/memory_db.rs b/src/database/memory_db.rs
+index c10b73f..df60be0 100644
+--- a/src/database/memory_db.rs
++++ b/src/database/memory_db.rs
+@@ -1351,18 +1351,20 @@ impl InMemoryDb {
+             .filter(|a| a.asset_id == Some(asset_id.clone()))
+             .collect();
+ 
+-        let settled: u64 = ass_allocations
++        // Pending transfers can double-spend each other, and an asset with no fixed supply can
++        // hold more than u64::MAX in total. So the sums use u128 and the balances cap at u64::MAX.
++        let settled: u128 = ass_allocations
+             .iter()
+             .filter(|a| a.settled())
+-            .map(|a| a.assignment.main_amount())
++            .map(|a| u128::from(a.assignment.main_amount()))
+             .sum();
+ 
+-        let mut ass_pending_incoming: u64 = ass_allocations
++        let allocations_pending_incoming: u128 = ass_allocations
+             .iter()
+             .filter(|a| !a.txo_spent && a.incoming && a.status.pending())
+-            .map(|a| a.assignment.main_amount())
++            .map(|a| u128::from(a.assignment.main_amount()))
+             .sum();
+-        let witness_pending: u64 = transfers
++        let witness_pending: u128 = transfers
+             .iter()
+             .filter(|t| {
+                 t.incoming && matches!(t.recipient_type, Some(RecipientTypeFull::Witness { .. }))
+@@ -1374,11 +1376,12 @@ impl InMemoryDb {
+                             if at.asset_id.as_deref() != Some(asset_id.as_str()) {
+                                 return None;
+                             }
+-                            Some(Ok(t
+-                                .requested_assignment
+-                                .as_ref()
+-                                .map(|a| a.main_amount())
+-                                .unwrap_or(0)))
++                            Some(Ok(u128::from(
++                                t.requested_assignment
++                                    .as_ref()
++                                    .map(|a| a.main_amount())
++                                    .unwrap_or(0),
++                            )))
+                         } else {
+                             None
+                         }
+@@ -1386,20 +1389,21 @@ impl InMemoryDb {
+                     Err(e) => Some(Err(e)),
+                 },
+             )
+-            .collect::<Result<Vec<u64>, InternalError>>()?
++            .collect::<Result<Vec<u128>, InternalError>>()?
+             .iter()
+             .sum();
+-        ass_pending_incoming += witness_pending;
+-        let ass_pending_outgoing: u64 = ass_allocations
++        let ass_pending_incoming = allocations_pending_incoming + witness_pending;
++        let ass_pending_outgoing: u128 = ass_allocations
+             .iter()
+             .filter(|a| !a.incoming && a.status.pending())
+-            .map(|a| a.assignment.main_amount())
++            .map(|a| u128::from(a.assignment.main_amount()))
+             .sum();
+-        let ass_pending: i128 = ass_pending_incoming as i128 - ass_pending_outgoing as i128;
+ 
+-        let future = settled as i128 + ass_pending;
++        let future = (settled + ass_pending_incoming)
++            .checked_sub(ass_pending_outgoing)
++            .expect("pending outgoing cannot exceed available balance");
+ 
+-        let unspendable: u64 = txos_allocations
++        let unspendable: u128 = txos_allocations
+             .iter()
+             .filter(|u| {
+                 let unspent_with_pending = !u.utxo.spent
+@@ -1412,21 +1416,23 @@ impl InMemoryDb {
+                         .any(|a| !a.incoming && a.status.waiting_confirmations());
+                 unspent_with_pending || spent_waiting
+             })
+-            .map(|u| {
++            .flat_map(|u| {
+                 u.rgb_allocations
+                     .iter()
+                     .filter(|a| a.asset_id == Some(asset_id.clone()) && a.settled())
+-                    .map(|a| a.assignment.main_amount())
+-                    .sum::<u64>()
++                    .map(|a| u128::from(a.assignment.main_amount()))
+             })
+             .sum();
+ 
+-        let spendable = settled.saturating_sub(unspendable);
++        let spendable = settled
++            .checked_sub(unspendable)
++            .expect("unspendable allocations are a subset of settled ones");
+ 
++        let capped = |amount: u128| u64::try_from(amount).unwrap_or(u64::MAX);
+         Ok(Balance {
+-            settled,
+-            future: future as u64,
+-            spendable,
++            settled: capped(settled),
++            future: capped(future),
++            spendable: capped(spendable),
+         })
+     }
+ 
+@@ -2452,6 +2458,119 @@ mod tests {
+         assert_eq!(balance.spendable, 0);
+     }
+ 
++    fn set_balance_allocations(
++        status: TransferStatus,
++        coloring_type: ColoringType,
++        amount: u64,
++    ) -> InMemoryDb {
++        let db = make_db();
++        for i in 1..=2 {
++            let bt = db
++                .set_batch_transfer(make_batch_transfer_mod(status))
++                .unwrap();
++            let at = db
++                .set_asset_transfer(make_asset_transfer_mod(bt, Some("a1")))
++                .unwrap();
++            db.set_transfer(make_transfer_mod(at, true)).unwrap();
++            let txo = db
++                .set_txo(make_txo_mod(&format!("tx{i}"), 0, "1000"))
++                .unwrap();
++            db.set_coloring(make_coloring_mod(txo, at, coloring_type, amount))
++                .unwrap();
++        }
++        db
++    }
++
++    #[test]
++    fn test_get_asset_balance_pending_incoming_past_u64() {
++        let db = set_balance_allocations(
++            TransferStatus::WaitingConfirmations,
++            ColoringType::Receive,
++            u64::MAX - 1,
++        );
++        assert_eq!(
++            db.get_asset_balance("a1".to_string(), None, None, None, None, None)
++                .unwrap(),
++            Balance {
++                settled: 0,
++                future: u64::MAX,
++                spendable: 0
++            }
++        );
++
++        let add_witness = |db: &InMemoryDb| {
++            let bt = db
++                .set_batch_transfer(make_batch_transfer_mod(
++                    TransferStatus::WaitingConfirmations,
++                ))
++                .unwrap();
++            let at = db
++                .set_asset_transfer(make_asset_transfer_mod(bt, Some("a1")))
++                .unwrap();
++            db.set_transfer(DbTransferActMod {
++                requested_assignment: ActiveValue::Set(Some(Assignment::Fungible(u64::MAX - 1))),
++                recipient_type: ActiveValue::Set(Some(RecipientTypeFull::Witness { vout: None })),
++                ..make_transfer_mod(at, true)
++            })
++            .unwrap();
++        };
++        let pending_past_u64 = Balance {
++            settled: 0,
++            future: u64::MAX,
++            spendable: 0,
++        };
++
++        // witness transfers only
++        let db = make_db();
++        add_witness(&db);
++        add_witness(&db);
++        assert_eq!(
++            db.get_asset_balance("a1".to_string(), None, None, None, None, None)
++                .unwrap(),
++            pending_past_u64
++        );
++
++        // one allocation and one witness transfer
++        let db = make_db();
++        let bt = db
++            .set_batch_transfer(make_batch_transfer_mod(
++                TransferStatus::WaitingConfirmations,
++            ))
++            .unwrap();
++        let at = db
++            .set_asset_transfer(make_asset_transfer_mod(bt, Some("a1")))
++            .unwrap();
++        db.set_transfer(make_transfer_mod(at, true)).unwrap();
++        let txo = db.set_txo(make_txo_mod("tx1", 0, "1000")).unwrap();
++        db.set_coloring(make_coloring_mod(
++            txo,
++            at,
++            ColoringType::Receive,
++            u64::MAX - 1,
++        ))
++        .unwrap();
++        add_witness(&db);
++        assert_eq!(
++            db.get_asset_balance("a1".to_string(), None, None, None, None, None)
++                .unwrap(),
++            pending_past_u64
++        );
++    }
++
++    #[test]
++    fn test_get_asset_balance_settled_past_u64() {
++        let db = set_balance_allocations(TransferStatus::Settled, ColoringType::Issue, u64::MAX);
++        assert_eq!(
++            db.get_asset_balance("a1".to_string(), None, None, None, None, None)
++                .unwrap(),
++            Balance {
++                settled: u64::MAX,
++                future: u64::MAX,
++                spendable: u64::MAX
++            }
++        );
++    }
++
+     // ── Update with missing idx fails ──────────────────────────────
+ 
+     #[test]
 diff --git a/src/lib.rs b/src/lib.rs
 index ae9e92a..7dfca01 100644
 --- a/src/lib.rs
@@ -1073,7 +1590,7 @@ index ae9e92a..7dfca01 100644
  
  /// Text that replaces a secret in Debug output.
 diff --git a/src/utils.rs b/src/utils.rs
-index 0440f89..78ba361 100644
+index 0440f89..31f0fb6 100644
 --- a/src/utils.rs
 +++ b/src/utils.rs
 @@ -25,7 +25,7 @@ pub(crate) const INDEXER_TIMEOUT: u8 = 10;
@@ -1085,6 +1602,54 @@ index 0440f89..78ba361 100644
  
  #[cfg(feature = "esplora")]
  #[derive(Clone)]
+@@ -33,9 +33,35 @@ pub(crate) struct WasmSleeper;
+ 
+ #[cfg(feature = "esplora")]
+ impl esplora_client::Sleeper for WasmSleeper {
++    // A Send future: bdk_esplora needs it.
++    #[cfg(target_arch = "wasm32")]
++    type Sleep = tokio::sync::futures::OwnedNotified;
++    #[cfg(not(target_arch = "wasm32"))]
+     type Sleep = core::future::Ready<()>;
+ 
+-    fn sleep(_duration: std::time::Duration) -> Self::Sleep {
++    #[cfg(target_arch = "wasm32")]
++    fn sleep(duration: std::time::Duration) -> Self::Sleep {
++        let notify = std::sync::Arc::new(tokio::sync::Notify::new());
++        let fired = notify.clone();
++        let callback = wasm_bindgen::closure::Closure::once_into_js(move || fired.notify_one());
++        // setTimeout of the global scope, so that it also works in a worker
++        let set_timeout: js_sys::Function =
++            js_sys::Reflect::get(&js_sys::global(), &"setTimeout".into())
++                .expect("setTimeout")
++                .into();
++        set_timeout
++            .call2(
++                &wasm_bindgen::JsValue::NULL,
++                &callback,
++                &(duration.as_millis() as f64).into(),
++            )
++            .expect("setTimeout call");
++        notify.notified_owned()
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    fn sleep(duration: std::time::Duration) -> Self::Sleep {
++        std::thread::sleep(duration);
+         core::future::ready(())
+     }
+ }
+@@ -503,7 +529,9 @@ pub(crate) fn build_indexer(indexer_url: &str) -> Option<Indexer> {
+     use crate::wallet::online::Indexer;
+     #[cfg(target_arch = "wasm32")]
+     no_store_fetch(indexer_url, u32::from(INDEXER_TIMEOUT) * 1000);
+-    let opts = esplora_client::Builder::new(indexer_url).timeout(INDEXER_TIMEOUT.into());
++    let opts = esplora_client::Builder::new(indexer_url)
++        .timeout(INDEXER_TIMEOUT.into())
++        .max_retries(INDEXER_RETRIES.into());
+     let client = opts.build_async_with_sleeper::<WasmSleeper>().ok()?;
+     Some(Indexer::EsploraAsync(Box::new(client)))
+ }
 diff --git a/src/wallet/backup.rs b/src/wallet/backup.rs
 index 2300f6a..8629997 100644
 --- a/src/wallet/backup.rs
@@ -1899,7 +2464,7 @@ index c5c45b2..d793073 100644
  pub(crate) mod offline;
  #[cfg(feature = "esplora")]
 diff --git a/src/wallet/offline.rs b/src/wallet/offline.rs
-index a3a9f46..f7f57bc 100644
+index a3a9f46..b843048 100644
 --- a/src/wallet/offline.rs
 +++ b/src/wallet/offline.rs
 @@ -37,7 +37,13 @@ pub(crate) const CONFIRMATION_MARGIN_SECS: u32 = 86400;
@@ -2024,7 +2589,17 @@ index a3a9f46..f7f57bc 100644
      /// List of IFA assets
      pub ifa: Option<Vec<AssetIFA>>,
      /// List of BFA assets
-@@ -661,6 +753,18 @@ impl Invoice {
+@@ -450,6 +542,9 @@ pub struct Assets {
+ ///
+ /// This structure is used both for RGB assets and BTC balances (in sats). When used for a BTC
+ /// balance it can be used both for the vanilla wallet and the colored wallet.
++///
++/// An RGB balance above `u64::MAX` is capped to `u64::MAX`. For example, pending incoming
++/// transfers that double-spend each other can make the future balance exceed it.
+ #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+ #[cfg_attr(feature = "camel_case", serde(rename_all = "camelCase"))]
+ pub struct Balance {
+@@ -661,6 +756,18 @@ impl Invoice {
                      }
                  }
              }
@@ -2043,7 +2618,7 @@ index a3a9f46..f7f57bc 100644
              Some(AssetSchema::Ifa) => {
                  match (decoded.assignment_state, assignment_name.as_deref()) {
                      (Some(InvoiceState::Amount(v)), Some(RGB_STATE_ASSET_OWNER)) => {
-@@ -1294,6 +1398,9 @@ pub struct Wallet {
+@@ -1294,6 +1401,9 @@ pub struct Wallet {
      /// Key: recipient_id
      #[cfg(feature = "esplora")]
      pub(crate) received_consignments: HashMap<String, Vec<u8>>,
@@ -2053,7 +2628,7 @@ index a3a9f46..f7f57bc 100644
      /// Proxy data of each received consignment. Key: recipient_id
      #[cfg(feature = "esplora")]
      pub(crate) received_consignment_meta: HashMap<String, ReceivedConsignmentMeta>,
-@@ -1312,9 +1419,72 @@ pub struct Wallet {
+@@ -1312,9 +1422,72 @@ pub struct Wallet {
      pub(crate) rgb_stock: std::rc::Rc<std::cell::RefCell<Option<crate::utils::MemStock>>>,
      pub(crate) vss_client: Option<super::vss::VssBackupClient>,
      pub(crate) last_vss_backup_error: std::cell::RefCell<Option<String>>,
@@ -2126,7 +2701,7 @@ index a3a9f46..f7f57bc 100644
      /// Create a wallet and restore its latest durable IndexedDB snapshot, if one exists.
      ///
      /// The returned wallet is ready for use only after the IndexedDB read and snapshot
-@@ -1325,6 +1495,31 @@ impl Wallet {
+@@ -1325,6 +1498,31 @@ impl Wallet {
          let snapshot = super::idb_store::load_snapshot(&wallet.idb_key())
              .await
              .map_err(|details| Error::Persistence { details })?;
@@ -2158,7 +2733,7 @@ index a3a9f46..f7f57bc 100644
          if let Some(snapshot) = snapshot {
              wallet.idb_loaded = Some((snapshot.writer, snapshot.sequence));
              wallet
-@@ -1460,6 +1655,7 @@ impl Wallet {
+@@ -1460,6 +1658,7 @@ impl Wallet {
              transfer_artifacts: HashMap::new(),
              #[cfg(feature = "esplora")]
              received_consignments: HashMap::new(),
@@ -2166,7 +2741,7 @@ index a3a9f46..f7f57bc 100644
              #[cfg(feature = "esplora")]
              received_consignment_meta: HashMap::new(),
              #[cfg(feature = "esplora")]
-@@ -1475,6 +1671,19 @@ impl Wallet {
+@@ -1475,6 +1674,19 @@ impl Wallet {
              },
              vss_client: None,
              last_vss_backup_error: std::cell::RefCell::new(None),
@@ -2186,7 +2761,7 @@ index a3a9f46..f7f57bc 100644
          })
      }
  
-@@ -1542,6 +1751,18 @@ impl Wallet {
+@@ -1542,6 +1754,18 @@ impl Wallet {
          self.wallet_data.supported_schemas.contains(asset_schema)
      }
  
@@ -2205,7 +2780,7 @@ index a3a9f46..f7f57bc 100644
      pub(crate) fn check_schema_support(&self, asset_schema: &AssetSchema) -> Result<(), Error> {
          if !self.supports_schema(asset_schema) {
              return Err(Error::UnsupportedSchema {
-@@ -1690,8 +1911,10 @@ impl Wallet {
+@@ -1690,8 +1914,10 @@ impl Wallet {
              None => rgb_allocations.as_deref().unwrap(),
          };
  
@@ -2217,7 +2792,7 @@ index a3a9f46..f7f57bc 100644
          allocatable.sort_by_key(|t| t.rgb_allocations.len() + t.pending_blinded as usize);
          match allocatable.first() {
              Some(mut selected) => {
-@@ -2597,6 +2820,460 @@ impl Wallet {
+@@ -2597,6 +2823,460 @@ impl Wallet {
          Ok(asset)
      }
  
@@ -2678,7 +3253,7 @@ index a3a9f46..f7f57bc 100644
      /// Finalize a PSBT, optionally providing BDK sign options to tweak the behavior of the
      /// finalizer.
      pub fn finalize_psbt(
-@@ -2618,7 +3295,7 @@ impl Wallet {
+@@ -2618,7 +3298,7 @@ impl Wallet {
          Ok(psbt.to_string())
      }
  
@@ -2687,7 +3262,7 @@ index a3a9f46..f7f57bc 100644
          let sign_options = sign_options.unwrap_or_default();
          let [colored, vanilla] = &self.signers;
          self.bdk_wallet
-@@ -2877,6 +3554,7 @@ impl Wallet {
+@@ -2877,6 +3557,7 @@ impl Wallet {
  
          let assets = self.database.iter_assets()?;
          let mut nia = None;
@@ -2695,7 +3270,7 @@ index a3a9f46..f7f57bc 100644
          let mut ifa = None;
          let mut bfa = None;
          for schema in filter_asset_schemas {
-@@ -2901,6 +3579,26 @@ impl Wallet {
+@@ -2901,6 +3582,26 @@ impl Wallet {
                              .collect::<Result<Vec<AssetNIA>, Error>>()?,
                      );
                  }
@@ -2722,7 +3297,7 @@ index a3a9f46..f7f57bc 100644
                  AssetSchema::Ifa => {
                      ifa = Some(
                          assets
-@@ -2945,7 +3643,7 @@ impl Wallet {
+@@ -2945,7 +3646,7 @@ impl Wallet {
          }
  
          info!(self.logger, "List assets completed");
@@ -2731,7 +3306,7 @@ index a3a9f46..f7f57bc 100644
      }
  
      pub(crate) fn sync_if_requested(
-@@ -3841,6 +4539,110 @@ impl Wallet {
+@@ -3841,6 +4542,110 @@ impl Wallet {
          })
      }
  
@@ -2842,7 +3417,7 @@ index a3a9f46..f7f57bc 100644
      pub(crate) fn _get_new_address(&mut self, keychain: KeychainKind) -> Result<BdkAddress, Error> {
          if self.wallet_data.reuse_addresses {
              let index = self
-@@ -3877,6 +4679,17 @@ impl Wallet {
+@@ -3877,6 +4682,17 @@ impl Wallet {
          Ok(address.to_string())
      }
  
@@ -2860,7 +3435,7 @@ index a3a9f46..f7f57bc 100644
      /// Rotate the pinned address for the given keychain.
      ///
      /// Only meaningful when `reuse_addresses` is `true`. Increments the pinned derivation
-@@ -4019,6 +4832,7 @@ impl Wallet {
+@@ -4019,6 +4835,7 @@ impl Wallet {
              bdk_changeset: self.bdk_database.get_data().clone(),
              transfer_artifacts: self.transfer_artifacts.clone(),
              received_consignments: self.received_consignments.clone(),
@@ -2868,7 +3443,7 @@ index a3a9f46..f7f57bc 100644
              received_consignment_meta: self.received_consignment_meta.clone(),
              received_signed_txs: self.received_signed_txs.clone(),
              received_mints: self.received_mints.clone(),
-@@ -4116,6 +4930,7 @@ impl Wallet {
+@@ -4116,6 +4933,7 @@ impl Wallet {
  
          // Restore received consignments
          self.received_consignments = snapshot.received_consignments;
@@ -2876,7 +3451,7 @@ index a3a9f46..f7f57bc 100644
          self.received_consignment_meta = snapshot.received_consignment_meta;
          self.received_signed_txs = snapshot.received_signed_txs;
          self.received_mints = snapshot.received_mints;
-@@ -4125,7 +4940,11 @@ impl Wallet {
+@@ -4125,7 +4943,11 @@ impl Wallet {
  
          *self.rgb_stock.borrow_mut() = Some(stock);
  
@@ -2889,7 +3464,7 @@ index a3a9f46..f7f57bc 100644
      }
  }
  
-@@ -4203,6 +5022,7 @@ pub(crate) mod address_reuse_tests {
+@@ -4203,6 +5025,7 @@ pub(crate) mod address_reuse_tests {
              transfer_artifacts: HashMap::new(),
              #[cfg(feature = "esplora")]
              received_consignments: HashMap::new(),
@@ -2897,7 +3472,7 @@ index a3a9f46..f7f57bc 100644
              #[cfg(feature = "esplora")]
              received_consignment_meta: HashMap::new(),
              #[cfg(feature = "esplora")]
-@@ -4215,6 +5035,19 @@ pub(crate) mod address_reuse_tests {
+@@ -4215,6 +5038,19 @@ pub(crate) mod address_reuse_tests {
              rgb_stock: std::rc::Rc::new(std::cell::RefCell::new(None)),
              vss_client: None,
              last_vss_backup_error: std::cell::RefCell::new(None),
@@ -2917,7 +3492,7 @@ index a3a9f46..f7f57bc 100644
          }
      }
  
-@@ -4271,6 +5104,125 @@ pub(crate) mod address_reuse_tests {
+@@ -4271,6 +5107,125 @@ pub(crate) mod address_reuse_tests {
      }
  }
  
@@ -3044,7 +3619,7 @@ index a3a9f46..f7f57bc 100644
  mod debug_tests {
      use super::*;
 diff --git a/src/wallet/online.rs b/src/wallet/online.rs
-index ca96b4a..c65879d 100644
+index ca96b4a..c7cb61e 100644
 --- a/src/wallet/online.rs
 +++ b/src/wallet/online.rs
 @@ -4,6 +4,12 @@
@@ -3086,7 +3661,28 @@ index ca96b4a..c65879d 100644
  }
  
  impl std::fmt::Debug for InfoBatchTransfer {
-@@ -791,8 +809,9 @@ pub(crate) struct ConsignmentPayment<'c> {
+@@ -592,6 +610,20 @@ async fn sender_proxy_knows_operation(
+     }
+ }
+ 
++/// upstream #279: revoke the signed TXs of `transfer_ids` with `ack.clean`, signed with the sender key.
++async fn clean_ack_signed(
++    proxy_client: &ProxyClient,
++    transfer_ids: &[String],
++    sender_sk: &SigningKey,
++) -> Result<CleanAckOutcome, Error> {
++    let mut transfer_ids = transfer_ids.to_vec();
++    transfer_ids.sort();
++    let digest = sha256_digest(transfer_ids.concat().as_bytes());
++    let sig = hex::encode(sign_ed25519(sender_sk, &digest));
++    let res = proxy_client.clean_ack(&transfer_ids, &sig).await?;
++    clean_ack_outcome(res.error)
++}
++
+ /// Interpret the sender proxy's response to `ack.clean`, requested before deliberately failing
+ /// an outgoing operation.
+ ///
+@@ -791,8 +823,9 @@ pub(crate) struct ConsignmentPayment<'c> {
  
  pub(crate) enum ReceiveMatcher {
      Blind(SecretSeal),
@@ -3098,7 +3694,7 @@ index ca96b4a..c65879d 100644
  }
  
  impl DbTransfer {
-@@ -817,7 +836,7 @@ impl DbTransfer {
+@@ -817,7 +850,7 @@ impl DbTransfer {
              RecipientTypeFull::Witness { .. } => {
                  let script_pubkey = script_buf_from_recipient_id(recipient_id)?
                      .expect("witness recipient ID should yield a script");
@@ -3107,7 +3703,45 @@ index ca96b4a..c65879d 100644
              }
          }
      }
-@@ -1598,7 +1617,7 @@ impl Wallet {
+@@ -921,7 +954,15 @@ impl Indexer {
+                     .map_err(IndexerError::from)?;
+                 if let Some(tx_height) = tx_status.block_height {
+                     let height = client.get_height().await.map_err(IndexerError::from)?;
+-                    Some((height - tx_height + 1) as u64)
++                    // a TX height above the tip means an inconsistent indexer
++                    let blocks_since = height.checked_sub(tx_height).ok_or_else(|| {
++                        Error::Indexer {
++                            details: s!(
++                                "indexer reported a transaction height greater than the chain tip"
++                            ),
++                        }
++                    })?;
++                    Some(u64::from(blocks_since) + 1)
+                 } else if client
+                     .get_tx(&txid)
+                     .await
+@@ -1323,12 +1364,18 @@ impl Wallet {
+     }
+ 
+     fn _get_unspendable_bdk_outpoints(&self) -> Result<Vec<BdkOutPoint>, Error> {
+-        Ok(self
++        let mut outpoints: Vec<BdkOutPoint> = self
+             .database
+             .iter_txos()?
+             .into_iter()
+             .map(BdkOutPoint::from)
+-            .collect())
++            .collect();
++        // upstream #283: BDK can know a colored UTXO before the DB does. It can carry allocations.
++        outpoints.extend(
++            self.filter_unspents(KeychainKind::External)
++                .map(|u| u.outpoint),
++        );
++        Ok(outpoints)
+     }
+ 
+     fn _transfer_savepoint(&self) -> TransferSavepoint {
+@@ -1598,7 +1645,7 @@ impl Wallet {
                          }
                          // the blinding is derived from the keys of both parties, so a seal with a
                          // different one doesn't pay this transfer
@@ -3116,9 +3750,12 @@ index ca96b4a..c65879d 100644
                              continue;
                          }
                          let vout = seal.vout.into_u32();
-@@ -1778,11 +1797,20 @@ impl Wallet {
+@@ -1776,13 +1823,22 @@ impl Wallet {
+         }
+ 
          let mut assignments_collected = AssignmentsCollection::default();
-         let mut input_btc_amt = 0;
+-        let mut input_btc_amt = 0;
++        let mut input_btc_amt: u64 = 0;
          for unspent in mut_unspents {
 -            // get spendable allocations for the required asset
 +            // get spendable allocations for the required asset (MASKED: on an output of this wallet's own unconfirmed
@@ -3139,7 +3776,23 @@ index ca96b4a..c65879d 100644
                  .collect();
  
              // skip UTXOs with no allocations
-@@ -2093,6 +2121,7 @@ impl Wallet {
+@@ -1838,7 +1894,14 @@ impl Wallet {
+                 .for_each(|a| a.assignment.add_to_assignments(&mut assignments_collected));
+             txo_map.insert(unspent.utxo.idx, unspent.utxo.outpoint());
+ 
+-            input_btc_amt += unspent.utxo.btc_amount.parse::<u64>().unwrap();
++            let utxo_btc_amt = unspent
++                .utxo
++                .btc_amount
++                .parse::<u64>()
++                .expect("DB should contain a valid BTC amount");
++            input_btc_amt = input_btc_amt
++                .checked_add(utxo_btc_amt)
++                .expect("total input BTC value cannot exceed u64::MAX");
+ 
+             // stop as soon as we have the needed assignments
+             if assignments_collected.enough(assignments_needed) {
+@@ -2093,6 +2156,7 @@ impl Wallet {
          extra_allocations: HashMap<String, TxoAssignments>,
          change_utxo_idx: Option<i32>,
          btc_change: Option<BtcChange>,
@@ -3147,7 +3800,7 @@ index ca96b4a..c65879d 100644
          status: TransferStatus,
          min_confirmations: u8,
          expiration_timestamp: Option<i64>,
-@@ -2174,6 +2203,29 @@ impl Wallet {
+@@ -2174,6 +2238,29 @@ impl Wallet {
                      self.database.set_coloring(db_coloring)?;
                  }
              }
@@ -3177,7 +3830,7 @@ index ca96b4a..c65879d 100644
              if transfer_info.change.fungible > 0 {
                  let db_coloring = DbColoringActMod {
                      txo_idx: ActiveValue::Set(change_utxo_idx.unwrap()),
-@@ -2373,6 +2425,7 @@ impl Wallet {
+@@ -2373,6 +2460,7 @@ impl Wallet {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  info.btc_change.clone(),
@@ -3185,7 +3838,7 @@ index ca96b4a..c65879d 100644
                  status,
                  info.min_confirmations,
                  info.expiration_timestamp,
-@@ -2441,6 +2494,17 @@ impl Wallet {
+@@ -2441,6 +2529,17 @@ impl Wallet {
      pub(crate) fn get_input_unspents(
          &self,
          unspents: &[LocalUnspent],
@@ -3203,7 +3856,7 @@ index ca96b4a..c65879d 100644
      ) -> Result<Vec<LocalUnspent>, Error> {
          let mut input_unspents = unspents.to_vec();
          // consider the following UTXOs unspendable:
-@@ -2449,16 +2513,35 @@ impl Wallet {
+@@ -2449,16 +2548,35 @@ impl Wallet {
          // - pending incoming witness
          // - pending incoming blinded
          // - inexistent
@@ -3244,7 +3897,7 @@ index ca96b4a..c65879d 100644
          });
          Ok(input_unspents)
      }
-@@ -2685,13 +2768,23 @@ impl Wallet {
+@@ -2685,13 +2803,23 @@ impl Wallet {
          // Use js_sys::Date::now() for WASM-compatible timestamp
          // (std::time::UNIX_EPOCH.elapsed() panics on wasm32-unknown-unknown)
          let start_time = (js_sys::Date::now() / 1000.0) as u64;
@@ -3268,7 +3921,7 @@ index ca96b4a..c65879d 100644
          self.bdk_wallet
              .apply_update(update)
              .map_err(|e| Error::FailedBdkSync {
-@@ -2699,6 +2792,27 @@ impl Wallet {
+@@ -2699,6 +2827,27 @@ impl Wallet {
              })?;
          self.bdk_wallet.persist(&mut self.bdk_database)?;
  
@@ -3296,7 +3949,7 @@ index ca96b4a..c65879d 100644
          let pending_witness_scripts = self._reconcile_pending_witness()?;
  
          let db_txos = self.database.iter_txos()?;
-@@ -2730,10 +2844,72 @@ impl Wallet {
+@@ -2730,10 +2879,72 @@ impl Wallet {
              }
              self.database.set_txo(new_db_utxo.clone())?;
          }
@@ -3371,7 +4024,7 @@ index ca96b4a..c65879d 100644
      }
  
      /// Sync and save the state, also when the sync fails part way.
-@@ -2815,17 +2991,17 @@ impl Wallet {
+@@ -2815,17 +3026,17 @@ impl Wallet {
              if internal_unspents_outpoints.contains(&(txid.clone(), vout)) {
                  continue;
              }
@@ -3395,7 +4048,44 @@ index ca96b4a..c65879d 100644
          }
  
          // Keep the transaction in BDK's graph after the optional sync. Esplora may not have
-@@ -3080,6 +3256,11 @@ impl Wallet {
+@@ -2953,11 +3164,13 @@ impl Wallet {
+ 
+         let mut utxos_to_create = num.unwrap_or(UTXO_NUM);
+         if up_to {
+-            let allocatable = self.get_available_allocations(unspents, &[], None)?.len() as u8;
+-            if allocatable >= utxos_to_create {
++            // the count of allocatable UTXOs can exceed u8::MAX
++            let allocatable = self.get_available_allocations(unspents, &[], None)?.len();
++            if allocatable >= utxos_to_create as usize {
+                 return Err(Error::AllocationsAlreadyAvailable);
+             }
+-            utxos_to_create -= allocatable
++            utxos_to_create -=
++                u8::try_from(allocatable).expect("allocatable count cannot exceed u8::MAX");
+         }
+         debug!(self.logger, "Will try to create {} UTXOs", utxos_to_create);
+ 
+@@ -2965,10 +3178,16 @@ impl Wallet {
+         let (inputs, usable_btc_amount) = self
+             .internal_unspents()
+             .filter(|u| !reserved.contains(&u.outpoint))
+-            .fold((vec![], 0), |(mut inputs, sum), u| {
++            // upstream #262: no overflow panic
++            .try_fold((vec![], 0u64), |(mut inputs, sum), u| {
+                 inputs.push(u.outpoint);
+-                (inputs, sum + u.txout.value.to_sat())
+-            });
++                let sum = sum
++                    .checked_add(u.txout.value.to_sat())
++                    .ok_or_else(|| Error::Internal {
++                        details: s!("total UTXO value cannot exceed u64::MAX"),
++                    })?;
++                Ok::<_, Error>((inputs, sum))
++            })?;
+         let utxo_size = size.unwrap_or(UTXO_SIZE);
+         if utxo_size == 0 {
+             return Err(Error::InvalidAmountZero);
+@@ -3080,6 +3299,11 @@ impl Wallet {
      ) -> Result<Option<Vec<u8>>, Error> {
          let mut change_utxo_option = None;
          let mut change_utxo_idx = None;
@@ -3407,7 +4097,7 @@ index ca96b4a..c65879d 100644
  
          let prev_outputs = psbt
              .unsigned_tx
-@@ -3131,6 +3312,8 @@ impl Wallet {
+@@ -3131,6 +3355,8 @@ impl Wallet {
                  main_schema.assignments.keys().copied().collect();
              let mut main_inputs = vec![];
              let mut main_used = false;
@@ -3416,7 +4106,7 @@ index ca96b4a..c65879d 100644
              let mut side_transfers: BTreeMap<AssignmentType, SideTransfer> = BTreeMap::new();
              // a retry raises the need, but the transition spends no more mint rights than asked
              let inputs_needed = AssignmentsCollection {
-@@ -3157,6 +3340,9 @@ impl Wallet {
+@@ -3157,6 +3383,9 @@ impl Wallet {
                      .entry(txo_idx)
                      .or_default()
                      .push(Assignment::from_opout_and_state(opout, &state));
@@ -3426,7 +4116,7 @@ index ca96b4a..c65879d 100644
                  if main_input_types.contains(&opout.ty) {
                      main_inputs.push((opout, state.clone()));
                  } else {
-@@ -3204,6 +3390,13 @@ impl Wallet {
+@@ -3204,6 +3433,13 @@ impl Wallet {
                      Assignment::Fungible(amt) => (OS_ASSET, Amount::from(*amt).into()),
                      Assignment::InflationRight(amt) => (OS_INFLATION, Amount::from(*amt).into()),
                      Assignment::LinkRight => (OS_LINK, AllocatedState::Void),
@@ -3440,7 +4130,7 @@ index ca96b4a..c65879d 100644
                      _ => unreachable!(),
                  };
                  asset_transition_builder = add_or_side_output(
-@@ -3217,6 +3410,19 @@ impl Wallet {
+@@ -3217,6 +3453,19 @@ impl Wallet {
                  )?;
              }
  
@@ -3460,7 +4150,7 @@ index ca96b4a..c65879d 100644
              let change = inputs_added.change(&transfer_info.original_assignments_needed);
  
              if change != AssignmentsCollection::default() {
-@@ -3614,6 +3820,7 @@ impl Wallet {
+@@ -3614,6 +3863,7 @@ impl Wallet {
              entropy,
              operation_secret_key: None,
              sender_transport_endpoint: None,
@@ -3468,7 +4158,7 @@ index ca96b4a..c65879d 100644
          };
          self.transfer_artifacts
              .entry(txid_key.to_string())
-@@ -3732,6 +3939,7 @@ impl Wallet {
+@@ -3732,6 +3982,7 @@ impl Wallet {
                  info.extra_allocations,
                  info.change_utxo_idx,
                  info.btc_change,
@@ -3476,7 +4166,47 @@ index ca96b4a..c65879d 100644
                  TransferStatus::Initiated,
                  min_confirmations,
                  expiration_timestamp,
-@@ -4131,13 +4339,16 @@ impl Wallet {
+@@ -3981,6 +4232,11 @@ impl Wallet {
+ 
+     /// Decrypt the released signed TX, verify it, save it so it can be broadcast again until the
+     /// broadcast deadline and broadcast it.
++    ///
++    /// upstream #293: with a broadcast deadline, a failed broadcast doesn't fail the refresh: the
++    /// ACK released the TX, which the sender may still broadcast, and the refresh broadcasts it
++    /// again until the deadline, failing the transfer if it isn't confirmed by then. Without one,
++    /// the error is returned and the transfer can only be failed once expired.
+     async fn broadcast_received_tx(
+         &mut self,
+         recipient_id: &str,
+@@ -3988,6 +4244,7 @@ impl Wallet {
+         signed_tx_hash: &str,
+         sender_pubkey_hex: &str,
+         recipient_seed: &[u8],
++        has_broadcast_deadline: bool,
+     ) -> Result<(), Error> {
+         let tx_bytes = Self::decrypt_payload_with_shared_key(
+             signed_tx_b64,
+@@ -4002,8 +4259,17 @@ impl Wallet {
+             })?;
+         self.received_signed_txs
+             .insert(recipient_id.to_string(), tx_bytes);
+-        self._broadcast_tx(tx).await?;
+-        Ok(())
++        match self._broadcast_tx(tx).await {
++            Ok(_) => Ok(()),
++            Err(e) if has_broadcast_deadline => {
++                warn!(
++                    self.logger,
++                    "Failed to broadcast the released TX, will retry until the broadcast deadline: {e}"
++                );
++                Ok(())
++            }
++            Err(e) => Err(e),
++        }
+     }
+ 
+     /// Broadcast again the signed TX released to a recipient, if saved, e.g. after it was evicted
+@@ -4131,13 +4397,16 @@ impl Wallet {
                  return Ok(None);
              }
          };
@@ -3497,7 +4227,29 @@ index ca96b4a..c65879d 100644
              let result = match self._get_consignment_async(proxy_url, &tid).await {
                  Err(Error::NoConsignment) => continue,
                  Err(e) => return Err(e),
-@@ -4362,7 +4573,8 @@ impl Wallet {
+@@ -4314,9 +4583,11 @@ impl Wallet {
+ 
+         // the shared deadline for broadcasting the TX, after which (plus a confirmation margin)
+         // the transfer is failed if the TX is not confirmed
++        let mut has_broadcast_deadline = false;
+         if let Some(grace) = retention_grace {
+-            updated_batch_transfer.broadcast_deadline =
+-                ActiveValue::Set(broadcast_deadline(res.expires_at.as_deref(), grace));
++            let deadline = broadcast_deadline(res.expires_at.as_deref(), grace);
++            has_broadcast_deadline = deadline.is_some();
++            updated_batch_transfer.broadcast_deadline = ActiveValue::Set(deadline);
+         }
+ 
+         match (res.signed_tx, res.signed_tx_hash, res.sender_pk) {
+@@ -4328,6 +4599,7 @@ impl Wallet {
+                     &signed_tx_hash,
+                     &sender_pubkey,
+                     recipient_seed,
++                    has_broadcast_deadline,
+                 )
+                 .await?;
+                 updated_batch_transfer.status =
+@@ -4362,7 +4634,8 @@ impl Wallet {
      }
  
      /// Fetch the media of a contract from the proxy and check it against the contract. Return
@@ -3507,7 +4259,7 @@ index ca96b4a..c65879d 100644
      #[allow(clippy::too_many_arguments)]
      async fn _contract_media_verified(
          &self,
-@@ -4373,9 +4585,22 @@ impl Wallet {
+@@ -4373,9 +4646,22 @@ impl Wallet {
          recipient_seed: &[u8],
          seed: &[u8; 32],
          sender_vk: &VerifyingKey,
@@ -3531,7 +4283,7 @@ index ca96b4a..c65879d 100644
              AssetSchema::Nia => {
                  let contract_data = runtime.consignment_data(valid_contract)?;
                  let contract = NiaWrapper::with(contract_data);
-@@ -4400,6 +4625,14 @@ impl Wallet {
+@@ -4400,6 +4686,14 @@ impl Wallet {
          };
          for attachment in attachments {
              let digest = hex::encode(attachment.digest);
@@ -3546,7 +4298,7 @@ index ca96b4a..c65879d 100644
              // on wasm32, skip media file storage (no filesystem): the media is fetched
              // and checked against the digest in the contract
              let derived = derive_shared(&ed25519_from_seed(seed), sender_vk)?;
-@@ -4412,26 +4645,27 @@ impl Wallet {
+@@ -4412,26 +4706,27 @@ impl Wallet {
                      self.logger,
                      "Cannot find the media file but the contract defines one"
                  );
@@ -3585,7 +4337,7 @@ index ca96b4a..c65879d 100644
      }
  
      /// Validate what a consignment pays and its history. `None` means refuse the consignment.
-@@ -4468,7 +4702,7 @@ impl Wallet {
+@@ -4468,7 +4763,7 @@ impl Wallet {
              AssetSchema::Bfa => BfaWrapper::with(runtime.consignment_data(&valid_consignment)?)
                  .reject_list()
                  .map(RejectListSource::from),
@@ -3594,7 +4346,18 @@ index ca96b4a..c65879d 100644
          };
          if let Some(source) = &reject_list_source {
              let (reject_opouts, allow_opouts) = self._get_reject_list_async(source).await?;
-@@ -4723,6 +4957,22 @@ impl Wallet {
+@@ -4477,7 +4772,9 @@ impl Wallet {
+                 validation_status
+                     .ops_dag
+                     .as_ref()
+-                    .expect("build_ops_dag is true"),
++                    .ok_or_else(|| Error::Internal {
++                        details: s!("no operations DAG to check against the reject list"),
++                    })?,
+                 &reject_opouts,
+                 &allow_opouts,
+                 &received.clone().into_keys().collect(),
+@@ -4723,6 +5020,22 @@ impl Wallet {
                  &data.consignment_hash,
              ) {
                  Ok(bytes) => {
@@ -3617,7 +4380,7 @@ index ca96b4a..c65879d 100644
                      self.received_consignments
                          .insert(recipient_id.clone(), bytes);
                  }
-@@ -4871,7 +5121,14 @@ impl Wallet {
+@@ -4871,7 +5184,14 @@ impl Wallet {
                  .await;
          };
          let blinding = derive_shared(&ed25519_from_seed(&seed), &sender_vk)?.seal_blinding;
@@ -3633,7 +4396,7 @@ index ca96b4a..c65879d 100644
          let spent = Self::known_spent_opouts(&consignment);
          let mut payments: Vec<_> = self.find_payments(&consignment, &matcher, &spent).collect();
          if payments.len() != 1 {
-@@ -4904,7 +5161,10 @@ impl Wallet {
+@@ -4904,7 +5224,10 @@ impl Wallet {
          let witness_id = paying_bundle.witness_id();
          let txid = witness_id.to_string();
  
@@ -3645,7 +4408,7 @@ index ca96b4a..c65879d 100644
              error!(
                  self.logger,
                  "Consignment pays this recipient {} allocations, refusing it",
-@@ -5150,7 +5410,8 @@ impl Wallet {
+@@ -5150,7 +5473,8 @@ impl Wallet {
                          // the proxy can delete the media before the mint settles: verify it now
                          if asset_transfer.asset_id.is_none()
                              && self.database.check_asset_exists(asset_id.clone()).is_err()
@@ -3655,7 +4418,7 @@ index ca96b4a..c65879d 100644
                                  ._contract_media_verified(
                                      &runtime,
                                      &valid_consignment.into_valid_contract(),
-@@ -5161,15 +5422,17 @@ impl Wallet {
+@@ -5161,15 +5485,17 @@ impl Wallet {
                                      &sender_vk,
                                  )
                                  .await?
@@ -3682,7 +4445,7 @@ index ca96b4a..c65879d 100644
                          }
                          self.received_mints.insert(recipient_id, mint.clone());
                      }
-@@ -5218,8 +5481,8 @@ impl Wallet {
+@@ -5218,8 +5544,8 @@ impl Wallet {
                  let valid_contract = valid_consignment.clone().into_valid_contract();
  
                  // a checked mint has its media verified by the check
@@ -3693,7 +4456,7 @@ index ca96b4a..c65879d 100644
                          ._contract_media_verified(
                              &runtime,
                              &valid_contract,
-@@ -5230,17 +5493,21 @@ impl Wallet {
+@@ -5230,17 +5556,21 @@ impl Wallet {
                              &sender_vk,
                          )
                          .await?
@@ -3724,7 +4487,7 @@ index ca96b4a..c65879d 100644
                  runtime
                      .import_contract(valid_contract.clone(), &chain_resolver)
                      .expect("failure importing received contract");
-@@ -5288,6 +5555,31 @@ impl Wallet {
+@@ -5288,6 +5618,31 @@ impl Wallet {
              retention_grace = Some(grace);
          }
  
@@ -3756,7 +4519,7 @@ index ca96b4a..c65879d 100644
          updated_batch_transfer.txid = ActiveValue::Set(Some(txid.clone()));
  
          let utxo_idx = match transfer.recipient_type {
-@@ -5338,8 +5630,14 @@ impl Wallet {
+@@ -5338,8 +5693,14 @@ impl Wallet {
          // release the stock before awaiting the proxy
          drop(runtime);
  
@@ -3772,7 +4535,7 @@ index ca96b4a..c65879d 100644
              let mut updated_transfer: DbTransferActMod = transfer.clone().into();
              updated_transfer.ack = ActiveValue::Set(Some(true));
              self.database.update_transfer(&mut updated_transfer)?;
-@@ -5805,17 +6103,23 @@ impl Wallet {
+@@ -5805,17 +6166,23 @@ impl Wallet {
                      details: s!("consignment not found in memory"),
                  })?
                  .clone();
@@ -3799,7 +4562,15 @@ index ca96b4a..c65879d 100644
                  let txo = self.database.get_txo(&outpoint)?.expect("txo must exist");
                  let mut txo: DbTxoActMod = txo.into();
                  txo.pending_witness = ActiveValue::Set(false);
-@@ -6147,6 +6451,11 @@ impl Wallet {
+@@ -6021,6 +6388,7 @@ impl Wallet {
+                     &signed_tx_hash,
+                     &sender_pubkey,
+                     &recipient_seed,
++                    batch_transfer.broadcast_deadline.is_some() || deadline_changed,
+                 )
+                 .await?;
+                 updated_batch_transfer.status =
+@@ -6147,6 +6515,11 @@ impl Wallet {
                  .retain(|t| batch_transfers_ids.contains(&t.idx));
          };
          db_data.batch_transfers.retain(|t| t.waiting());
@@ -3811,7 +4582,44 @@ index ca96b4a..c65879d 100644
  
          let mut refresh_result = HashMap::new();
          for transfer in db_data.batch_transfers.clone().into_iter() {
-@@ -6446,7 +6755,7 @@ impl Wallet {
+@@ -6240,16 +6613,11 @@ impl Wallet {
+             // no sender proxy: nothing to clean
+             return Ok(CleanAckOutcome::Revoked);
+         };
+-        transfer_ids.sort();
+         let seed: [u8; 32] = seed.clone().try_into().map_err(|_| Error::Internal {
+             details: s!("invalid operation secret key"),
+         })?;
+         let sk = ed25519_from_seed(&seed);
+-        let digest = sha256_digest(transfer_ids.concat().as_bytes());
+-        let sig = hex::encode(sign_ed25519(&sk, &digest));
+-        let proxy_client = ProxyClient::new(&sender_proxy)?;
+-        let res = proxy_client.clean_ack(&transfer_ids, &sig).await?;
+-        clean_ack_outcome(res.error)
++        clean_ack_signed(&ProxyClient::new(&sender_proxy)?, &transfer_ids, &sk).await
+     }
+ 
+     async fn _try_fail_batch_transfer_async(
+@@ -6271,11 +6639,13 @@ impl Wallet {
+             ._refresh_transfer_async(batch_transfer, db_data, &[], true)
+             .await;
+         let updated_batch_transfer = match refreshed {
+-            Err(Error::MinFeeNotMet { txid: _ }) | Err(Error::MaxFeeExceeded { txid: _ }) => {
+-                // an outgoing transfer keeps the ACKs the refresh stored
+-                if incoming {
+-                    self._rollback_transfer(savepoint);
+-                }
++            // upstream #293: our own broadcast of an outgoing TX was refused for its fee. An
++            // incoming TX may still be broadcast by others (released by the sender proxy, or
++            // carried by a donation's consignment): it's handled below, failing the transfer
++            // only once expired
++            Err(Error::MinFeeNotMet { txid: _ }) | Err(Error::MaxFeeExceeded { txid: _ })
++                if !incoming =>
++            {
+                 Ok(None)
+             }
+             // the sender proxy lost the operation or serves an invalid ACK signature: the
+@@ -6446,7 +6816,7 @@ impl Wallet {
          skip_sync: bool,
      ) -> Result<bool, Error> {
          if !skip_sync {
@@ -3820,7 +4628,7 @@ index ca96b4a..c65879d 100644
          }
  
          let mut db_data = self.database.get_db_data(false)?;
-@@ -6593,6 +6902,7 @@ impl Wallet {
+@@ -6593,6 +6963,7 @@ impl Wallet {
                  }
              }
              (Assignment::LinkRight, AssetSchema::Ifa | AssetSchema::Bfa) => {}
@@ -3828,7 +4636,53 @@ index ca96b4a..c65879d 100644
              _ => {
                  return Err(Error::InvalidAssignment);
              }
-@@ -7044,6 +7354,7 @@ impl Wallet {
+@@ -6774,6 +7145,8 @@ impl Wallet {
+             self.check_schema_support(&schema)?;
+ 
+             let mut original_assignments_needed = AssignmentsCollection::default();
++            // Fungible and inflation amounts share the IFA max supply, so their total must fit in u64.
++            let mut total_recipient_amount = 0u64;
+             for recipient in recipients.clone() {
+                 let local_recipient = self
+                     ._parse_recipient(
+@@ -6805,6 +7178,13 @@ impl Wallet {
+                         details: s!("the link right can only be sent to a single recipient"),
+                     });
+                 }
++                if let Some(amount) = recipient.assignment.amount() {
++                    total_recipient_amount = total_recipient_amount
++                        .checked_add(amount)
++                        .ok_or_else(|| Error::InvalidRecipientData {
++                            details: s!("total recipient amount exceeds u64::MAX"),
++                        })?;
++                }
+                 recipient
+                     .assignment
+                     .add_to_assignments(&mut original_assignments_needed);
+@@ -6997,6 +7377,7 @@ impl Wallet {
+         proxy_client: &ProxyClient,
+         data: &PostConsignmentData,
+         consignment: &[u8],
++        maybe_delivered: &mut bool,
+     ) -> Result<Result<(), Error>, Error> {
+         const MAX_POW_ATTEMPTS: u8 = 3;
+         let mut difficulty = 0;
+@@ -7004,7 +7385,13 @@ impl Wallet {
+             let pow_timestamp = now().unix_timestamp().to_string();
+             let pow_nonce = solve_pow_nonce(&data.transfer_id, &pow_timestamp, difficulty).await;
+             let res = proxy_client
+-                .post_consignment(data, consignment, &pow_timestamp, &pow_nonce)
++                .post_consignment(
++                    data,
++                    consignment,
++                    &pow_timestamp,
++                    &pow_nonce,
++                    maybe_delivered,
++                )
+                 .await?;
+             debug!(self.logger, "Consignment POST response: {:?}", res);
+             let Some(err) = res.error else {
+@@ -7044,6 +7431,7 @@ impl Wallet {
      #[allow(clippy::too_many_arguments)]
      async fn post_transfer_data(
          &self,
@@ -3836,9 +4690,11 @@ index ca96b4a..c65879d 100644
          recipients: &mut [LocalRecipient],
          consignment: &[u8],
          sender_sk: &SigningKey,
-@@ -7052,7 +7363,14 @@ impl Wallet {
+@@ -7051,8 +7439,16 @@ impl Wallet {
+         sender_transport_endpoint: &str,
          consignment_hash: &str,
          batch: bool,
++        maybe_delivered: &mut bool,
      ) -> Result<(), Error> {
 +        // the contract's media files (an NFT's picture): the recipient fetches and checks them
 +        // before accepting an asset it doesn't know yet
@@ -3851,7 +4707,21 @@ index ca96b4a..c65879d 100644
              let recipient_id = &recipient.recipient_id;
              let recipient_vk = verifying_key_from_bytes(&recipient.public_key)?;
              let derived = derive_shared(sender_sk, &recipient_vk)?;
-@@ -7130,6 +7448,29 @@ impl Wallet {
+@@ -7111,7 +7507,12 @@ impl Wallet {
+                 let proxy_client = ProxyClient::new(&proxy_url)?;
+ 
+                 match self
+-                    .post_consignment_with_pow(&proxy_client, &consignment_data, &posted)
++                    .post_consignment_with_pow(
++                        &proxy_client,
++                        &consignment_data,
++                        &posted,
++                        maybe_delivered,
++                    )
+                     .await?
+                 {
+                     Ok(()) => {}
+@@ -7130,6 +7531,29 @@ impl Wallet {
                      Err(_) => continue,
                  }
  
@@ -3881,7 +4751,7 @@ index ca96b4a..c65879d 100644
                  transport_endpoint.used = true;
                  found_valid = true;
                  break;
-@@ -7142,6 +7483,41 @@ impl Wallet {
+@@ -7142,6 +7566,41 @@ impl Wallet {
          Ok(())
      }
  
@@ -3923,7 +4793,42 @@ index ca96b4a..c65879d 100644
      /// Complete the send operation (wasm32 async).
      ///
      /// See native [`send_end`](Wallet::send_end) for full documentation.
-@@ -7321,6 +7697,7 @@ impl Wallet {
+@@ -7239,6 +7698,9 @@ impl Wallet {
+         // left to post
+         let mut operation_expired = false;
+         let sender_proxy_url = self.convert_transport_endpoint_url(&sender_transport_endpoint)?;
++        // upstream #279: the sender proxy and the transfer IDs, once registered there; from then
++        // on, a recipient with its consignment can get the signed TX
++        let mut registration = None;
+         // ACK preparation on the sender's own proxy (non-donation only), before posting
+         // consignments
+         if !info_contents.donation {
+@@ -7294,10 +7756,6 @@ impl Wallet {
+                 .await?;
+             if let Some(err) = res.error {
+                 match map_proxy_error(err) {
+-                    // a prior ACK clean nulled the signed TX for this operation; re-supplying it
+-                    // is expected and ignored, the consignment(s) are posted and the local state
+-                    // is updated
+-                    Error::SignedTxCleared => {}
+                     // the operation has expired: if it was registered earlier (by this wallet
+                     // before a crash) only the local state is left to update, from which the
+                     // refresh settles or fails the operation, otherwise it can no longer be
+@@ -7310,17 +7768,21 @@ impl Wallet {
+                         }
+                         operation_expired = true;
+                     }
++                    // includes `SignedTxCleared`: an earlier end revoked the TX after a post error
+                     e => return Err(e),
+                 }
+             }
++            registration = Some((proxy_client, transfer_ids));
+         }
+ 
+         // an expired operation can no longer progress, so its consignments are not posted
+         let mut post_result = Ok(());
++        let mut maybe_delivered = false;
+         if !operation_expired {
              for (asset_id, info_contents_asset) in asset_infos.iter_mut() {
                  post_result = self
                      .post_transfer_data(
@@ -3931,12 +4836,75 @@ index ca96b4a..c65879d 100644
                          &mut info_contents_asset.recipients,
                          &consignment_bytes[asset_id],
                          &sender_sk,
-@@ -7590,30 +7967,270 @@ impl Wallet {
+@@ -7328,6 +7790,7 @@ impl Wallet {
+                         &sender_transport_endpoint,
+                         &consignment_hashes[asset_id],
+                         batch,
++                        &mut maybe_delivered,
+                     )
+                     .await;
+                 if post_result.is_err() {
+@@ -7337,16 +7800,37 @@ impl Wallet {
+         }
+ 
+         // keep the used flags, so a retry doesn't post to the same endpoints again
++        self.transfer_artifacts
++            .get_mut(&txid)
++            .expect("artifacts checked above")
++            .asset_infos = asset_infos.clone();
++        if let Err(e) = post_result {
++            // upstream #279: a recipient may already have its consignment and get the signed TX
++            // from the sender proxy: drop the send only if the TX is revoked
++            let mut keep = maybe_delivered;
++            if keep && let Some((proxy_client, transfer_ids)) = &registration {
++                match clean_ack_signed(proxy_client, transfer_ids, &sender_sk).await {
++                    Ok(CleanAckOutcome::Revoked) => keep = false,
++                    outcome => warn!(
++                        self.logger,
++                        "Signed TX not revoked after a failed post ({outcome:?})"
++                    ),
++                }
++            }
++            if !keep {
++                // keep the used flags after a failed post
++                self.flush().await?;
++                return Err(e);
++            }
++            warn!(
++                self.logger,
++                "Saving the operation, as a recipient may have its consignment: {e}"
++            );
++        }
+         let artifacts = self
+             .transfer_artifacts
+             .get_mut(&txid)
+             .expect("artifacts checked above");
+-        artifacts.asset_infos = asset_infos.clone();
+-        if let Err(e) = post_result {
+-            // keep the used flags after a failed post
+-            self.flush().await?;
+-            return Err(e);
+-        }
+         // keep the signed PSBT for the refresh
+         artifacts.signed_psbt = Some(signed_psbt.clone());
+         if artifacts.inputs.is_empty() {
+@@ -7590,19 +8074,259 @@ impl Wallet {
          Ok(tx.compute_txid().to_string())
      }
  
 -    /// Prepare the PSBT to inflate an IFA asset.
 -    pub async fn inflate_begin(
+-        &mut self,
+-        online: Online,
+-        asset_id: String,
+-        inflation_amounts: Vec<u64>,
+-        fee_rate: u64,
+-        min_confirmations: u8,
+-    ) -> Result<String, Error> {
+-        info!(
+-            self.logger,
+-            "Inflating (begin) amounts: {:?}...", inflation_amounts
+-        );
 +    /// Spare RGB outputs (MASKED): outputs of this wallet with no allocation at all, no blinded receive pending, not
 +    /// waiting for a witness transfer, not reserved (an Instant listing, a begun transfer or vanilla operation) and
 +    /// confirmed. Smallest first. These are the outputs `free_spare_utxos_begin` may spend.
@@ -4093,36 +5061,23 @@ index ca96b4a..c65879d 100644
 +    /// size (several buys can then go one after another). Outputs holding tokens never move. Ended with
 +    /// `drain_to_end`. Returns the unsigned PSBT.
 +    pub async fn free_spare_utxos_begin(
-         &mut self,
-         online: Online,
--        asset_id: String,
--        inflation_amounts: Vec<u64>,
++        &mut self,
++        online: Online,
 +        keep: u8,
 +        parts: u8,
-         fee_rate: u64,
--        min_confirmations: u8,
-     ) -> Result<String, Error> {
--        info!(
--            self.logger,
--            "Inflating (begin) amounts: {:?}...", inflation_amounts
--        );
++        fee_rate: u64,
++    ) -> Result<String, Error> {
 +        info!(self.logger, "Freeing spare UTXOs (begin), keeping {}...", keep);
 +        self.check_online(online)?;
 +        let fee_rate_checked = self._check_fee_rate(fee_rate)?;
 +        self.sync_and_save(false).await?;
- 
--        let asset = self.database.check_asset_exists(asset_id.clone())?;
--        let schema = asset.schema;
--        self.check_schema_support(&schema)?;
--        if !SCHEMAS_SUPPORTING_INFLATION.contains(&schema) {
--            return Err(Error::UnsupportedInflation {
--                asset_schema: schema,
++
 +        let spare = self.spare_utxos()?;
 +        if spare.len() <= keep as usize {
 +            return Err(Error::Internal {
 +                details: format!("only {} spare RGB outputs: nothing to free", spare.len()),
-             });
-         }
++            });
++        }
 +        let mut inputs: Vec<BdkOutPoint> = spare[keep as usize..]
 +            .iter()
 +            .map(|op| BdkOutPoint::from_str(&op.to_string()))
@@ -4141,8 +5096,7 @@ index ca96b4a..c65879d 100644
 +        for i in &inputs {
 +            total += values.get(i).copied().unwrap_or(0);
 +        }
- 
--        let known_circulating_supply = asset
++
 +        // the fee of one output first, then each extra output's share
 +        let build = |wallet: &mut Self, shares: &[(ScriptBuf, u64)], change: ScriptBuf| -> Result<Psbt, Error> {
 +            let mut tx_builder = wallet.bdk_wallet.build_tx();
@@ -4204,21 +5158,10 @@ index ca96b4a..c65879d 100644
 +            self.logger,
 +            "Inflating (begin) amounts: {:?}...", inflation_amounts
 +        );
-+
-+        let asset = self.database.check_asset_exists(asset_id.clone())?;
-+        let schema = asset.schema;
-+        self.check_schema_support(&schema)?;
-+        if !SCHEMAS_SUPPORTING_INFLATION.contains(&schema) {
-+            return Err(Error::UnsupportedInflation {
-+                asset_schema: schema,
-+            });
-+        }
-+
-+        let known_circulating_supply = asset
-             .known_circulating_supply
-             .unwrap()
-             .parse::<u64>()
-@@ -7782,6 +8399,7 @@ impl Wallet {
+ 
+         let asset = self.database.check_asset_exists(asset_id.clone())?;
+         let schema = asset.schema;
+@@ -7782,6 +8506,7 @@ impl Wallet {
              info_contents.extra_allocations,
              info_contents.change_utxo_idx,
              info_contents.btc_change,
@@ -4226,7 +5169,25 @@ index ca96b4a..c65879d 100644
              TransferStatus::WaitingConfirmations,
              info_contents.min_confirmations,
              info_contents.expiration_timestamp,
-@@ -8119,6 +8737,7 @@ impl Wallet {
+@@ -7795,13 +8520,10 @@ impl Wallet {
+         if transfer_info.main_transition == TypeOfTransition::Inflate {
+             let inflation = transfer_info.original_assignments_needed.inflation;
+             let db_asset = self.database.get_asset(asset_id).unwrap().unwrap();
+-            let updated_known_circulating_supply = db_asset
+-                .known_circulating_supply
+-                .as_ref()
+-                .unwrap()
+-                .parse::<u64>()
+-                .unwrap()
+-                + inflation;
++            let updated_known_circulating_supply = add_inflation(
++                db_asset.known_circulating_supply.as_ref().unwrap(),
++                inflation,
++            );
+             let mut updated_asset: DbAssetActMod = db_asset.into();
+             updated_asset.known_circulating_supply =
+                 ActiveValue::Set(Some(updated_known_circulating_supply.to_string()));
+@@ -8119,6 +8841,7 @@ impl Wallet {
                  info_contents.extra_allocations,
                  info_contents.change_utxo_idx,
                  info_contents.btc_change,
@@ -4234,7 +5195,7 @@ index ca96b4a..c65879d 100644
                  TransferStatus::WaitingConfirmations,
                  info_contents.min_confirmations,
                  None,
-@@ -8605,6 +9224,7 @@ impl Wallet {
+@@ -8605,6 +9328,7 @@ impl Wallet {
          // follows, as the TX is signed only after the lock
          let post_result = self
              .post_transfer_data(
@@ -4242,7 +5203,16 @@ index ca96b4a..c65879d 100644
                  &mut asset_infos
                      .get_mut(&asset_id)
                      .expect("saved by _prepare_transfer_psbt_wasm")
-@@ -8838,7 +9458,7 @@ impl Wallet {
+@@ -8615,6 +9339,8 @@ impl Wallet {
+                 &sender_transport_endpoint,
+                 &consignment_hash,
+                 false,
++                // no signed TX exists yet: nothing a recipient could broadcast
++                &mut false,
+             )
+             .await;
+         if let Err(e) = post_result {
+@@ -8838,7 +9564,7 @@ impl Wallet {
          self.check_online(online)?;
  
          if !skip_sync {
@@ -4251,7 +5221,22 @@ index ca96b4a..c65879d 100644
              self.flush().await?;
          }
  
-@@ -9321,6 +9941,7 @@ mod send_end_tests {
+@@ -8867,6 +9593,14 @@ impl Wallet {
+     }
+ }
+ 
++fn add_inflation(known_circulating_supply: &str, inflation: u64) -> u64 {
++    known_circulating_supply
++        .parse::<u64>()
++        .expect("DB should contain a valid known circulating supply")
++        .checked_add(inflation)
++        .expect("known circulating supply plus inflation cannot exceed u64::MAX")
++}
++
+ // Serve an esplora: `route` maps a request path to a status line and a body.
+ #[cfg(test)]
+ fn fake_esplora(route: impl Fn(&str) -> (&'static str, Vec<u8>) + Send + 'static) -> String {
+@@ -9321,6 +10055,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: None,
@@ -4259,7 +5244,7 @@ index ca96b4a..c65879d 100644
          };
          let db = DbBatchTransfer {
              idx: 1,
-@@ -9427,6 +10048,7 @@ mod send_end_tests {
+@@ -9427,6 +10162,7 @@ mod send_end_tests {
              entropy: 0,
              operation_secret_key: Some(OPERATION_SEED.to_vec()),
              sender_transport_endpoint: Some(s!("rpc://127.0.0.1:1")),
@@ -4267,7 +5252,34 @@ index ca96b4a..c65879d 100644
          }
      }
  
-@@ -10024,6 +10646,351 @@ mod send_end_tests {
+@@ -9536,6 +10272,26 @@ mod send_end_tests {
+         txid
+     }
+ 
++    /// upstream #283: a colored UTXO BDK knows before the DB does is never spent as bitcoin.
++    #[test]
++    fn send_btc_skips_colored_utxos_unknown_to_db() {
++        let (mut wallet, online) = setup();
++        let script = new_script(&mut wallet);
++        let txid = apply_tx_paying(&mut wallet, script);
++        assert!(
++            wallet
++                .filter_unspents(KeychainKind::External)
++                .any(|u| u.outpoint.txid.to_string() == txid)
++        );
++        assert!(wallet.database.iter_txos().unwrap().is_empty());
++        let addr = wallet.get_address().unwrap();
++        let res = block_on(wallet.send_btc_begin(online, addr, 500, 1, true));
++        assert!(
++            matches!(res, Err(Error::InsufficientBitcoins { available: 0, .. })),
++            "{res:?}"
++        );
++    }
++
+     fn seed_witness_receive(
+         wallet: &Wallet,
+         txid: &str,
+@@ -10024,6 +10780,351 @@ mod send_end_tests {
          assert!(kept.signed_psbt.is_none());
      }
  
@@ -4619,7 +5631,7 @@ index ca96b4a..c65879d 100644
      #[test]
      fn update_or_save_transfers_updates_outgoing_batch() {
          let (wallet, _) = setup();
-@@ -10051,6 +11018,7 @@ mod send_end_tests {
+@@ -10051,6 +11152,7 @@ mod send_end_tests {
                  info.extra_allocations.clone(),
                  info.change_utxo_idx,
                  None,
@@ -4627,7 +5639,152 @@ index ca96b4a..c65879d 100644
                  TransferStatus::Initiated,
                  1,
                  None,
-@@ -10444,6 +11412,34 @@ mod send_end_tests {
+@@ -10218,6 +11320,100 @@ mod send_end_tests {
+         assert_eq!(status(&wallet, idx2), TransferStatus::WaitingConfirmations);
+     }
+ 
++    #[test]
++    fn get_tx_confirmations_inconsistent_height() {
++        let txid = "22".repeat(32);
++        let url = fake_esplora(|p: &str| {
++            match p {
++            p if p.ends_with("/status") => (
++                "200 OK",
++                br#"{"confirmed":true,"block_height":101,"block_hash":"0000000000000000000000000000000000000000000000000000000000000000","block_time":1600000000}"#.to_vec(),
++            ),
++            "/blocks/tip/height" => ("200 OK", b"100".to_vec()),
++            _ => ("404 Not Found", vec![]),
++        }
++        });
++        assert_eq!(
++            block_on(
++                crate::utils::build_indexer(&url)
++                    .unwrap()
++                    .get_tx_confirmations(&txid)
++            ),
++            Err(Error::Indexer {
++                details: s!("indexer reported a transaction height greater than the chain tip")
++            })
++        );
++    }
++
++    #[test]
++    fn indexer_retries_after_pauses() {
++        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
++        let counter = hits.clone();
++        let url = fake_esplora(move |_: &str| {
++            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++            ("503 Service Unavailable", vec![])
++        });
++        let start = std::time::Instant::now();
++        let result = block_on(crate::utils::build_indexer(&url).unwrap().block_hash(0));
++        assert!(result.is_err());
++        assert_eq!(
++            hits.load(std::sync::atomic::Ordering::SeqCst),
++            crate::utils::INDEXER_RETRIES as usize + 1
++        );
++        // esplora-client pauses 256 ms, then doubles the pause.
++        assert!(start.elapsed() >= Duration::from_millis(256 + 512 + 1024));
++    }
++
++    #[test]
++    fn up_to_allocatable_above_u8_max() {
++        let (mut wallet, online) = setup();
++        for vout in 0..256 {
++            seed_txo(&wallet, &"11".repeat(32), vout);
++        }
++        assert_eq!(
++            block_on(wallet.create_utxos_begin(online, true, Some(1), None, 1, true)),
++            Err(Error::AllocationsAlreadyAvailable)
++        );
++    }
++
++    #[test]
++    #[should_panic(expected = "known circulating supply plus inflation cannot exceed u64::MAX")]
++    fn add_inflation_past_u64_max() {
++        add_inflation(&u64::MAX.to_string(), 1);
++    }
++
++    #[test]
++    #[should_panic(expected = "total input BTC value cannot exceed u64::MAX")]
++    fn select_rgb_inputs_input_btc_past_u64_max() {
++        let (wallet, _) = setup();
++        let unspents = (0..2)
++            .map(|vout| LocalUnspent {
++                utxo: DbTxo {
++                    idx: vout as i32 + 1,
++                    txid: "33".repeat(32),
++                    vout,
++                    btc_amount: u64::MAX.to_string(),
++                    spent: false,
++                    exists: true,
++                    pending_witness: false,
++                },
++                rgb_allocations: vec![LocalRgbAllocation {
++                    asset_id: Some(s!("asset")),
++                    assignment: Assignment::Fungible(1),
++                    status: TransferStatus::Settled,
++                    incoming: true,
++                    txo_spent: false,
++                }],
++                pending_blinded: 0,
++            })
++            .collect();
++        let needed = AssignmentsCollection {
++            fungible: 2,
++            ..Default::default()
++        };
++        let _ = wallet._select_rgb_inputs(s!("asset"), &needed, unspents);
++    }
++
+     #[test]
+     fn fail_transfers_fails_waiting_broadcast_only_once_expired() {
+         let (_, txid) = dummy_psbt();
+@@ -10374,6 +11570,43 @@ mod send_end_tests {
+         ));
+     }
+ 
++    /// upstream #293: a released TX the node refuses is kept, and with a broadcast deadline the
++    /// receive goes on (the refresh broadcasts it again until then); without one the error stays.
++    #[test]
++    fn released_tx_kept_when_its_broadcast_fails() {
++        let route = esplora_route(None);
++        let url = fake_esplora(move |p| {
++            if p.ends_with("/tx") {
++                (
++                    "400 Bad Request",
++                    b"Fee exceeds maximum configured by user (maxfeerate)".to_vec(),
++                )
++            } else {
++                route(p)
++            }
++        });
++        let tx_bytes = raw_tx(&dummy_psbt().0);
++        let hash = hex::encode(sha256_digest(&tx_bytes));
++        let (k, h) =
++            Wallet::shared_key_and_hash(&OPERATION_SEED, &hex::encode(recipient_pubkey()), &hash)
++                .unwrap();
++        let b64 = general_purpose::STANDARD.encode(encrypt_blob(&tx_bytes, &k, &h).unwrap());
++        let sender_pk = hex::encode(ed25519_from_seed(&OPERATION_SEED).verifying_key().to_bytes());
++        for deadline in [true, false] {
++            let (mut wallet, _) = setup_at(&url);
++            let res = block_on(wallet.broadcast_received_tx(
++                "rid",
++                &b64,
++                &hash,
++                &sender_pk,
++                &RECIPIENT_SEED,
++                deadline,
++            ));
++            assert_eq!(res.is_ok(), deadline, "{res:?}");
++            assert_eq!(wallet.received_signed_txs.get("rid"), Some(&tx_bytes));
++        }
++    }
++
+     #[test]
+     fn decrypt_blob_with_shared_key_checks_the_hash() {
+         let plaintext = b"consignment".to_vec();
+@@ -10444,6 +11677,34 @@ mod send_end_tests {
          genuine.assert();
      }
  
@@ -4662,7 +5819,16 @@ index ca96b4a..c65879d 100644
      #[test]
      fn post_consignment_with_pow_follows_the_difficulty() {
          let (wallet, _) = setup();
-@@ -12074,3 +13070,1707 @@ mod bfa_tests {
+@@ -10472,7 +11733,7 @@ mod send_end_tests {
+         };
+         let post = |server: &mockito::ServerGuard| {
+             let client = ProxyClient::new(&server.url()).unwrap();
+-            block_on(wallet.post_consignment_with_pow(&client, &data, b"consignment")).unwrap()
++            block_on(wallet.post_consignment_with_pow(&client, &data, b"consignment", &mut false)).unwrap()
+         };
+ 
+         // the proxy raises the difficulty, then accepts the retry
+@@ -12074,3 +13335,1707 @@ mod bfa_tests {
          assert!(options(&format!(r#","evm_chains":{{"mainnet":{chain}}}"#)).is_err());
      }
  }
@@ -5296,7 +6462,7 @@ index ca96b4a..c65879d 100644
 +            let bytes = consignment_bytes.get(asset_id).ok_or(Error::Internal { details: s!("missing consignment bytes") })?;
 +            let hash = hex::encode(sha256_digest(bytes));
 +            result = self
-+                .post_transfer_data(asset_id, &mut info_asset.recipients, bytes, &sender_sk, &sender_pubkey_hex, &endpoint, &hash, false)
++                .post_transfer_data(asset_id, &mut info_asset.recipients, bytes, &sender_sk, &sender_pubkey_hex, &endpoint, &hash, false, &mut false)
 +                .await;
 +            if result.is_err() {
 +                break;
@@ -8156,4 +9322,211 @@ index 4e07a9c..13c548c 100644
 +        .map(|m| m.iter().filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string()))).collect())
 +        .unwrap_or_default();
 +    Ok((out, media))
++}
+diff --git a/src/wallet/test_bfa.rs b/src/wallet/test_bfa.rs
+index a12240c..8a4c41f 100644
+--- a/src/wallet/test_bfa.rs
++++ b/src/wallet/test_bfa.rs
+@@ -762,6 +762,70 @@ async fn bfa_reject_list_url() {
+     ));
+ }
+ 
++/// A stalled EVM node or reject list server fails the call after the time limit.
++#[wasm_bindgen_test]
++async fn bfa_stalled_evm_and_reject_list_time_out() {
++    use crate::api::evm::EvmClient;
++    use crate::api::reject_list::RejectListClient;
++
++    run_js(
++        "const g = globalThis;
++        g.__stallFetch = g.fetch;
++        g.__stallAborts = 0;
++        const fetch = g.fetch;
++        g.fetch = function (input, init) {
++            const url = input instanceof Request ? input.url : String(input);
++            if (!url.startsWith('http://stall.invalid/')) {
++                return fetch.call(this, input, init);
++            }
++            const signal = (init && init.signal) || input.signal;
++            return new Promise((_, reject) => signal.addEventListener('abort', () => {
++                g.__stallAborts += 1;
++                reject(signal.reason);
++            }));
++        };",
++    );
++    let ms = crate::api::CLIENT_TIMEOUT.as_millis() as u32;
++    let start = js_sys::Date::now();
++    let evm = within(
++        2 * ms,
++        EvmClient::new("http://stall.invalid/evm").chain_id(),
++    )
++    .await;
++    let evm_ms = js_sys::Date::now() - start;
++    let start = js_sys::Date::now();
++    let list = within(
++        2 * ms,
++        RejectListClient::new("http://stall.invalid/list")
++            .unwrap()
++            .get_reject_list(),
++    )
++    .await;
++    let list_ms = js_sys::Date::now() - start;
++    let aborts = run_js(
++        "const g = globalThis;
++        g.fetch = g.__stallFetch;
++        delete g.__stallFetch;
++        return g.__stallAborts;",
++    )
++    .as_f64()
++    .unwrap();
++    assert!(
++        matches!(evm, Some(Err(Error::Network { .. }))),
++        "chain_id after {evm_ms} ms: {evm:?}"
++    );
++    assert!(
++        matches!(list, Some(Err(Error::RejectListService { .. }))),
++        "get_reject_list after {list_ms} ms: {list:?}"
++    );
++    assert!(evm_ms >= 0.9 * f64::from(ms), "chain_id after {evm_ms} ms");
++    assert!(
++        list_ms >= 0.9 * f64::from(ms),
++        "get_reject_list after {list_ms} ms"
++    );
++    assert_eq!(aborts, 2.0);
++}
++
+ #[wasm_bindgen_test]
+ async fn bfa_reject_list_rpc_config() {
+     let (mut a, a_online) = funded_wallet(wallet_data(vec![AssetSchema::Bfa]), 3).await;
+diff --git a/tests/utils/mod.rs b/tests/utils/mod.rs
+index 505de6c..fa66cf0 100644
+--- a/tests/utils/mod.rs
++++ b/tests/utils/mod.rs
+@@ -187,6 +187,27 @@ pub async fn sleep_ms(ms: u32) {
+     wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+ }
+ 
++#[allow(dead_code)]
++pub fn run_js(body: &str) -> JsValue {
++    js_sys::Function::new_no_args(body)
++        .call0(&JsValue::NULL)
++        .unwrap()
++}
++
++/// Return `None` when `fut` is not ready within `ms`.
++#[allow(dead_code)]
++pub async fn within<F: std::future::Future>(ms: u32, fut: F) -> Option<F::Output> {
++    let mut timer = std::pin::pin!(sleep_ms(ms));
++    let mut fut = std::pin::pin!(fut);
++    std::future::poll_fn(|cx| {
++        if let std::task::Poll::Ready(out) = fut.as_mut().poll(cx) {
++            return std::task::Poll::Ready(Some(out));
++        }
++        timer.as_mut().poll(cx).map(|()| None)
++    })
++    .await
++}
++
+ thread_local! {
+     // public key, expiration and encryption of the invoices created by the receive helpers
+     static RECEIVES: RefCell<HashMap<String, (String, u64, Encryption)>> =
+diff --git a/tests/wallet_wasm.rs b/tests/wallet_wasm.rs
+index 050ec9c..6dc7943 100644
+--- a/tests/wallet_wasm.rs
++++ b/tests/wallet_wasm.rs
+@@ -14,8 +14,7 @@ use rgb_lib_wasm::wallet::{
+     AssetFilter, DatabaseType, IndexerConfig, Invoice, OnlineOptions, Wallet, WalletData,
+ };
+ use rgb_lib_wasm::{AssetSchema, Assignment, BitcoinNetwork, Error, TransferStatus, generate_keys};
+-use utils::{PROXY_URL, VSS_SERVER_URL, go_online_options, transport_endpoint};
+-use wasm_bindgen::JsValue;
++use utils::{PROXY_URL, VSS_SERVER_URL, go_online_options, run_js, transport_endpoint, within};
+ 
+ fn test_wallet_data(schemas: Vec<AssetSchema>) -> WalletData {
+     let keys = generate_keys(BitcoinNetwork::Regtest);
+@@ -394,12 +393,6 @@ fn test_validate_consignment_result_serializes() {
+     assert!(json.contains("test warning"));
+ }
+ 
+-fn run_js(body: &str) -> JsValue {
+-    js_sys::Function::new_no_args(body)
+-        .call0(&JsValue::NULL)
+-        .unwrap()
+-}
+-
+ #[wasm_bindgen_test]
+ async fn test_save_uses_strict_durability() {
+     run_js(
+@@ -789,19 +782,6 @@ async fn test_vss_restore_refuses_wrong_total_size() {
+     assert!(matches!(err, Error::InvalidBackup), "{err:?}");
+ }
+ 
+-/// Return `None` when `fut` is not ready within `ms`.
+-async fn within<F: std::future::Future>(ms: u32, fut: F) -> Option<F::Output> {
+-    let mut timer = std::pin::pin!(utils::sleep_ms(ms));
+-    let mut fut = std::pin::pin!(fut);
+-    std::future::poll_fn(|cx| {
+-        if let std::task::Poll::Ready(out) = fut.as_mut().poll(cx) {
+-            return std::task::Poll::Ready(Some(out));
+-        }
+-        timer.as_mut().poll(cx).map(|()| None)
+-    })
+-    .await
+-}
+-
+ /// A stalled indexer or VSS server fails the call after the configured timeout.
+ #[wasm_bindgen_test]
+ async fn test_stalled_indexer_and_vss_time_out() {
+@@ -865,3 +845,52 @@ async fn test_stalled_indexer_and_vss_time_out() {
+     assert!(backup_ms >= 9_000.0, "vss_backup after {backup_ms} ms");
+     assert_eq!(aborts, 2.0);
+ }
++
++/// A busy indexer is asked again 3 times, after real pauses.
++#[wasm_bindgen_test]
++async fn test_busy_indexer_retried_after_pauses() {
++    run_js(
++        "const g = globalThis;
++        g.__busySaved = [g.fetch, g.__rgbLibNoStoreUrls];
++        delete g.__rgbLibNoStoreUrls;
++        g.__busyHits = 0;
++        const fetch = g.fetch;
++        g.fetch = function (input, init) {
++            const url = input instanceof Request ? input.url : String(input);
++            if (!url.startsWith('http://busy.invalid/')) {
++                return fetch.call(this, input, init);
++            }
++            g.__busyHits += 1;
++            const resp = new Response('', { status: 503 });
++            Object.defineProperty(resp, 'url', { value: url });
++            return Promise.resolve(resp);
++        };",
++    );
++    let mut wallet = Wallet::new(test_wallet_data(vec![AssetSchema::Nia])).unwrap();
++    let options = OnlineOptions {
++        indexer_config: IndexerConfig::Esplora {
++            url: "http://busy.invalid/indexer".to_string(),
++        },
++        ..go_online_options(true)
++    };
++    let start = js_sys::Date::now();
++    let online = within(15_000, wallet.go_online(options)).await;
++    let online_ms = js_sys::Date::now() - start;
++    let hits = run_js(
++        "const g = globalThis;
++        const [fetch, urls] = g.__busySaved;
++        g.fetch = fetch;
++        if (urls === undefined) delete g.__rgbLibNoStoreUrls; else g.__rgbLibNoStoreUrls = urls;
++        delete g.__busySaved;
++        return g.__busyHits;",
++    )
++    .as_f64()
++    .unwrap();
++    assert!(
++        matches!(online, Some(Err(Error::InvalidIndexer { .. }))),
++        "go_online after {online_ms} ms: {online:?}"
++    );
++    assert_eq!(hits, 4.0);
++    // the pauses are 256, 512 and 1024 ms
++    assert!(online_ms >= 1_700.0, "go_online after {online_ms} ms");
 +}

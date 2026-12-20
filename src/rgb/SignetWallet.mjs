@@ -446,6 +446,9 @@ export class SignetWallet {
       if (!x || typeof x !== 'object') return x;
       const y = { ...x };
       if (finished(y) || y.stage === 'cancelling') { delete y.psbt; delete y.consignment; delete y.completed; delete y.moveHex; if (y.role === 'buyer' && y.posted) delete y.txHex; }
+      // a mint's NFT and gift data is read only until it's taken in (instantPost): about 90 KB each, kept a week
+      if (y.role === 'buyer' && y.mint && (y.posted || y.failed)) { delete y.giftAccept; delete y.batch; delete y.genesis; delete y.files; delete y.partialHex; }
+      if (y.giftDone) delete y.giftAccept;
       if (y.stage === 'ready') delete y.moveHex;
       return y;
     };

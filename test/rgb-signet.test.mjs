@@ -314,6 +314,28 @@ test('Instant records: a full browser storage never stops listings; finished ent
   assert.ok(JSON.stringify(all).length <= 3000);
 });
 
+test('Instant records: a mint keeps its NFT and gift data only until it is taken in', async () => {
+  const storage = new MemoryStorage();
+  const service = new SignetWallet({ loadSdk: async () => ({}), storage });
+  const store = service.instantStore();
+  const big = 'x'.repeat(90_000);
+  const mint = { role: 'buyer', mint: true, gift: true, txid: 't', partialHex: 'p', batch: [{ genesis: big, files: [big] }], giftRecipientId: 'r', giftInvoice: 'i', giftAccept: { consignment: big, templateTxid: 't' }, posted: false, at: Date.now() };
+  store.set('open', mint);
+  assert.equal(store.get('open').giftAccept.consignment, big, 'an open mint keeps everything');
+  assert.equal(store.get('open').batch.length, 1);
+  store.set('nftsIn', { ...mint, adopted: 1, giftDone: true });
+  assert.equal(store.get('nftsIn').giftAccept, undefined, 'the token is in: its gift data goes');
+  assert.equal(store.get('nftsIn').batch.length, 1, 'still open: the NFTs stay');
+  store.set('posted', { ...mint, posted: true });
+  store.set('failed', { ...mint, failed: 'never completed' });
+  for (const k of ['posted', 'failed']) {
+    const e = store.get(k);
+    assert.ok(!e.giftAccept && !e.batch && !e.partialHex, `${k}: nothing large left`);
+    assert.equal(e.giftRecipientId, 'r', `${k}: the purchase is still known`);
+    assert.ok(JSON.stringify(e).length < 500);
+  }
+});
+
 test('undo copies of loads stay small, and give their room to listings before any signed listing is dropped', async () => {
   const { BEFORE_LOADS_MAX_CHARS } = await import('../src/rgb/SignetWallet.mjs');
   const big = (t) => ({ format: 'x', ciphertext: t + 'x'.repeat(400_000) });
