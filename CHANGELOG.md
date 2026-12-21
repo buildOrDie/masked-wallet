@@ -1,5 +1,8 @@
 # What's new in MASKED
 
+## 2.32.63
+- RGB: code NFTs play live in a sealed frame (no access to the wallet)
+
 ## 2.32.62
 - RGB engine: a dead pending send no longer crashes the balance (2.32.61 panicked on such wallets)
 

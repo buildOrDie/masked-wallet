@@ -150,6 +150,9 @@ export class WalletRgb {
     /** @type {Map<string, string | { loading?: boolean, failedAt?: number, data?: any }>} picture digest → data URL, or its state */
     this.imgs = new Map();
     /** @type {Map<string, any>} */ this.metas = new Map();
+    /** @type {Map<string, string|null>} code NFTs' programs (nftCode) */ this.codes = new Map();
+    /** @type {string|null} the code NFT playing live */ this.playing = null;
+    /** @type {Map<string, number>} NFT files asked again (retryFile) */ this.fileTries = new Map();
     this.data = null;
     this.ready = false;
     this.busy = false;
@@ -565,6 +568,35 @@ export class WalletRgb {
     t.at = 0;
     this.nftTrust();
   }
+  /** A code NFT's program (LiteWallet.nftCode), null while loading or for an ordinary NFT. */
+  nftCode(a) {
+    const key = (a?.files || []).filter((f) => /^text\/html$/i.test(f.mime)).map((f) => f.digest).join(',');
+    if (!key) return null;
+    this.codes ??= new Map();
+    if (this.codes.has(key)) return this.codes.get(key);
+    this.codes.set(key, null);
+    Promise.resolve(this.service?.nftCode?.(a.files)).then((c) => { if (c) { this.codes.set(key, c); this.app.render?.(); } else this.retryFile(this.codes, key); }, () => this.retryFile(this.codes, key));
+    return null;
+  }
+  /** Where a code NFT runs: the launchpad's /api/nft-render page, the program in the address's fragment (never sent). */
+  nftCodeUrl(code) {
+    const base = LAUNCHPADS[this.profile.id];
+    if (!base || !code) return '';
+    const b = new TextEncoder().encode(code);
+    let s = '';
+    for (const x of b) s += String.fromCharCode(x);
+    return `${base}/api/nft-render#${btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  }
+  /**
+   * An NFT file not readable yet (the engine still loading, or still taking the NFT's files in): forgotten, and the
+   * screen drawn again in 1.5 s so it's asked again, up to 10 times. A file that never comes stays unshown.
+   */
+  retryFile(cache, key) {
+    cache.delete(key);
+    const n = (this.fileTries.get(key) || 0) + 1;
+    this.fileTries.set(key, n);
+    if (n <= 10) setTimeout(() => this.app.render?.(), 1500);
+  }
   /** An NFT's traits once read from its metadata.json (nftTraits), null while loading or without one. */
   nftMeta(a) {
     const key = (a?.files || []).map((f) => f.digest).join(',');
@@ -572,7 +604,7 @@ export class WalletRgb {
     this.metas ??= new Map();
     if (this.metas.has(key)) return this.metas.get(key);
     this.metas.set(key, null);
-    Promise.resolve(this.service?.nftMeta?.(a.files)).then((m) => { if (m) { this.metas.set(key, m); this.app.render?.(); } }, () => {});
+    Promise.resolve(this.service?.nftMeta?.(a.files)).then((m) => { if (m) { this.metas.set(key, m); this.app.render?.(); } else this.retryFile(this.metas, key); }, () => this.retryFile(this.metas, key));
     return null;
   }
   /**
@@ -1487,6 +1519,7 @@ export class WalletRgb {
       case 'mint': f.mintMode = 'rgb'; state.view = 'mint'; this.issued = null; return app.render();
       case 'token': this.asset = arg; state.view = 'rgbtok'; return app.render();
       case 'coll': this.coll = arg; state.view = 'rgbcoll'; return app.render();
+      case 'nftPlay': this.playing = this.playing === arg ? null : arg; return app.render();
       case 'receive': f.recvKind = 'rgb'; this.fields.recvAsset = arg || ''; this.invoice = ''; state.view = 'receive'; return app.render();
       case 'send':
         this.asset = arg; this.pending = null; this.sent = null; this.fields.sendTo = ''; this.fields.sendAmt = ''; state.view = 'rgbsend';

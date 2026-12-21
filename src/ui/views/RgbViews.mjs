@@ -441,6 +441,15 @@ export class RgbTokenView extends View {
         })() : ''}
         <div class="tok-acts"><button class="tact" data-rgb="send" data-rgb-arg="${esc(a.assetId)}" ${sp && !r.listedWhy?.(a) ? '' : 'disabled'}>${I.send}<span>Send</span></button></div>
       </section>
+      ${(() => {
+        const code = r.nftCode?.(a), url = code ? r.nftCodeUrl(code) : '';
+        if (!url) return '';
+        const on = r.playing === a.assetId;
+        return `<section class="card nft-live">
+          ${on ? `<iframe class="nft-frame" src="${esc(url)}" sandbox="allow-scripts" referrerpolicy="no-referrer" title="NFT"></iframe>` : ''}
+          <button class="btn ghost wide" data-rgb="nftPlay" data-rgb-arg="${esc(a.assetId)}">${on ? 'Stop' : 'Play the live version'}</button>
+          <p class="info small">This NFT is a small program. It runs in a sealed frame with no access to your wallet.</p></section>`;
+      })()}
       ${nftTraitsCard(r.nftMeta?.(a))}
       <section class="card"><div class="kv">
         ${rowKV('Collection', `<button class="link" data-rgb="coll" data-rgb-arg="${esc(r.collectionOf(a).key)}" translate="no">${esc(r.collectionOf(a).name)}</button> ${r.collectionOf(a).verified ? '<span class="ok-t small">Verified</span>' : '<span class="warn small">Unverified</span>'}`)}

@@ -1724,3 +1724,6 @@ body:has(.swappage) footer .wrap { width: calc(100% - 40px); max-width: 1600px; 
 .rw-fold > summary h4::before { content: "▸ "; color: var(--smoke); }
 .rw-fold[open] > summary h4::before { content: "▾ "; }
 .rw-fold > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
+
+/* code NFTs: the live version, in the launchpad's sealed /nft-render frame */
+.nft-live .nft-frame { display: block; width: 100%; aspect-ratio: 1; border: 0; border-radius: 12px; background: #0e0e11; margin-bottom: 10px; }

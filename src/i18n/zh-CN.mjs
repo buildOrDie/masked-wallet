@@ -1663,4 +1663,6 @@ export const ZH_CN = {
   "Nothing yet.": "暂无内容。",
   "Token gift": "代币赠送",
   "to the launchpad, with the gift coins": "随赠送币一起付给发射台",
+  "Play the live version": "播放动态版",
+  "This NFT is a small program. It runs in a sealed frame with no access to your wallet.": "这个NFT是一段小程序，在一个隔离的框里运行，无法访问你的钱包。",
 };

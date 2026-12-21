@@ -88,6 +88,8 @@ export function listingMedia(l) {
 }
 /** At most this much of an NFT's metadata.json is read. */
 const NFT_META_MAX = 64 * 1024;
+// a code NFT's program (its text/html file): small, it loads the rest from inscriptions (/content/<id>)
+export const NFT_CODE_MAX = 8192;
 /**
  * An NFT's traits from its metadata.json: { traits: [[name, value]…], rarity, description }, or null. Reads the
  * common shapes: { traits: { Eyes: 'Laser' } }, { attributes: [{ trait_type: 'Eyes', value: 'Laser' }] }.
@@ -568,6 +570,19 @@ export class LiteWallet {
     const bytes = own instanceof Uint8Array ? own : new Uint8Array(own);
     if (hex.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== f.digest) return null;
     try { return nftTraits(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
+  }
+  /**
+   * A code NFT's program: its text/html file, checked against its digest in the NFT; null without one. The wallet never
+   * runs it in its own pages: it shows in the escrow's sealed /api/nft-render frame (WalletRgb.nftCodeUrl).
+   */
+  async nftCode(files) {
+    const f = (files || []).find((x) => /^text\/html$/i.test(x?.mime) && /^[0-9a-f]{64}$/.test(x?.digest));
+    if (!f || typeof this.wallet?.mediaFile !== 'function') return null;
+    const own = this.wallet.mediaFile(f.digest);
+    if (!own?.length || own.length > NFT_CODE_MAX) return null;
+    const bytes = own instanceof Uint8Array ? own : new Uint8Array(own);
+    if (hex.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== f.digest) return null;
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return null; }
   }
   /** Transfers of one asset, or (null) the ones tied to no asset yet. */
   async listTransfers(assetId = null) { return plain(this.engineTransfers(assetId) || []); }

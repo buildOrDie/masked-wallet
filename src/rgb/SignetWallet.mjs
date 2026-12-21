@@ -527,6 +527,7 @@ export class SignetWallet {
   nftImage(media, o) { return this.wallet?.nftImage ? this.wallet.nftImage(media, fetch, o) : null; }
   /** An NFT's traits from its metadata.json (checked against the NFT). Doesn't touch the wallet state. */
   nftMeta(files) { return this.wallet?.nftMeta ? this.wallet.nftMeta(files) : null; }
+  nftCode(files) { return this.wallet?.nftCode ? this.wallet.nftCode(files) : null; }
   /** What an invoice asks for (no change to the wallet). */
   decode(invoice) { return this.exclusive(() => this.requireWallet().decodeRGBInvoice({ invoice })); }
   send({ invoice, assetId, amount, fee, endpoint = '', nft = false }) {

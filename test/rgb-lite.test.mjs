@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { LiteWallet, rgbNetwork, rpcEndpoint, nftTraits } from '../src/rgb/LiteWallet.mjs';
+import { LiteWallet, rgbNetwork, rpcEndpoint, nftTraits, NFT_CODE_MAX } from '../src/rgb/LiteWallet.mjs';
 import { memoryMediaStore } from '../src/rgb/mediaStore.mjs';
 import { RGB_PROFILES, RGB_MAINNET } from '../src/rgb/config.mjs';
 
@@ -360,6 +360,17 @@ test('NFT files (pictures, metadata.json): kept apart from the engine state, giv
   files.set(metaD, new TextEncoder().encode('{"traits":{"Eyes":"Fake"}}'));
   assert.equal(await w2.nftMeta([{ digest: metaD, mime: 'application/json' }]), null);
   assert.equal(await w2.nftMeta([{ digest: pngD, mime: 'image/png' }]), null);
+  // a code NFT's program: its text/html file, only if it matches the NFT, and small
+  const prog = new TextEncoder().encode('<canvas id=c></canvas><script src="/content/abci0"></script><script>PC(c,"s1")</script>');
+  const progD = await sha(prog);
+  files.set(progD, prog);
+  assert.equal(await w2.nftCode([{ digest: pngD, mime: 'image/png' }, { digest: progD, mime: 'text/html' }]), new TextDecoder().decode(prog));
+  assert.equal(await w2.nftCode([{ digest: pngD, mime: 'image/png' }]), null, 'an ordinary NFT has none');
+  files.set(progD, new TextEncoder().encode('<script>steal()</script>'));
+  assert.equal(await w2.nftCode([{ digest: progD, mime: 'text/html' }]), null, 'a swapped file is refused');
+  const big = new Uint8Array(NFT_CODE_MAX + 1).fill(32), bigD = await sha(big);
+  files.set(bigD, big);
+  assert.equal(await w2.nftCode([{ digest: bigD, mime: 'text/html' }]), null, 'too big');
   // the common shapes
   assert.deepEqual(nftTraits({ attributes: [{ trait_type: 'Eyes', value: 'Laser' }, { value: 'no name' }] }).traits, [['Eyes', 'Laser']]);
   assert.equal(nftTraits([1, 2]), null);
